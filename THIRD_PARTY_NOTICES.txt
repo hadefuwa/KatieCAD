@@ -1,0 +1,57 @@
+KatieCAD - Third-party software
+==================================================================================
+
+KatieCAD itself is released under the BSD 3-Clause License (see LICENSE).
+
+The ready-to-use KatieCAD packages (Windows installer, macOS app, Linux .deb,
+AppImage and archive) also contain the following open-source components.
+Each one stays under its own license. The full license texts are in the
+"licenses" folder next to the program; the exact versions included in a
+package are listed in licenses/VERSIONS.txt. The source code of every
+component is publicly available at the addresses below.
+
+--------------------------------------------------------------------------
+Component              License                      Source
+--------------------------------------------------------------------------
+Python                 PSF License                  https://www.python.org
+Tcl/Tk                 Tcl/Tk License (BSD-style)   https://www.tcl.tk
+ezdxf                  MIT                          https://github.com/mozman/ezdxf
+ezdwg                  MIT                          https://github.com/monozukuri-ai/ezdwg
+                       (contains a compiled Rust core)
+NumPy                  BSD-3-Clause (+ bundled      https://numpy.org
+(needed by ezdxf)      OpenBLAS: BSD-3-Clause,
+                       GCC runtime: GPL-3.0 with
+                       GCC Runtime Library Exception)
+fonttools              MIT                          https://github.com/fonttools/fonttools
+(needed by ezdxf)
+pyparsing              MIT                          https://github.com/pyparsing/pyparsing
+(needed by ezdxf)
+typing_extensions      PSF License 2.0              https://github.com/python/typing_extensions
+(needed by ezdxf)
+Pillow                 MIT-CMU (+ libjpeg-turbo,    https://python-pillow.org
+                       libpng, zlib, FreeType,
+                       libtiff, libwebp, OpenJPEG,
+                       Little CMS: permissive)
+pypdf                  BSD-3-Clause                 https://github.com/py-pdf/pypdf
+Kivy                   MIT                          https://github.com/kivy/kivy
+(user interface)       (+ SDL2, SDL2_ttf, SDL2_image: zlib;
+                       GLEW: Modified BSD / MIT;
+                       ANGLE (Windows): BSD-3-Clause)
+PyInstaller            GPL-2.0 with bootloader      https://pyinstaller.org
+                       exception (no obligations
+                       for the packaged program)
+
+Which of the "needed by" packages end up in a package depends on the
+versions used for the build; licenses/VERSIONS.txt lists what is really
+included.
+
+LibreDWG (GPL-3.0-or-later, https://www.gnu.org/software/libredwg/) is NOT
+part of KatieCAD. If the user has installed it separately, KatieCAD can start
+its program dwg2dxf as an optional fallback for reading DWG files.
+
+Own work: the single-stroke fonts "ISO" and "ISO kursiv", the symbol library,
+the title blocks and the report templates are covered by the KatieCAD license.
+Fonts installed on the user's computer are only read when needed and are not
+copied or delivered.
+
+The build tools Inno Setup and appimagetool are not part of the program.

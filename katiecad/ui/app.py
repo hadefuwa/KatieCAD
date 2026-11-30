@@ -23,6 +23,7 @@ from copy import deepcopy
 import os, sys, tempfile, subprocess, datetime, time
 _PROJEKT_WURZEL = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import tkinter.font as tkfont
+from katiecad.model import normschrift as NORMSCHRIFT
 
 try:
     import ezdxf
@@ -44,7 +45,9 @@ except ImportError:
 
 from katiecad.common.i18n import tr, SPRACHE, setze_sprache, TEXTE, datum_text
 from katiecad.common.config import (lade_konfiguration, speichere_sprache,
-                             speichere_konfiguration)
+                             speichere_konfiguration, konfig_ordner)
+from katiecad.fileio import sicherung as SICH
+from katiecad.common import fenster as FENSTER
 from katiecad.model import titleblock as TB
 from katiecad.model.project import (Projekt, ProjektFehler, PROJEKT_ENDUNG,
                               BLOCK_ENDUNG)
@@ -56,6 +59,8 @@ from katiecad.ui import icons as ICONS
 from katiecad.ui.ansicht3d import Ansicht3DMixin
 from katiecad.ui.aendern import AendernMixin
 from katiecad.ui.toolbar_dock import ToolbarDockMixin
+from katiecad.ui.tabs import TabsMixin
+from katiecad.ui.blockleiste import BlockleisteMixin
 from katiecad.model import geom2d as G2
 from katiecad.model import auswahl as AUSW
 from katiecad.electrical import nummerierung as NUM
@@ -66,20 +71,20 @@ import katiecad.model.core as core
 from katiecad.model.core import (
     FARBEN, FARBSCHEMEN, FARBSCHEMA, farbschema_anwenden, EINHEITEN, ZEICHNUNGSFORMATE, MASSSTAEBE, LINIENTYPEN,
     schrift_fett, schrift_name, schrift_setzen, schriftarten_aktualisieren, SCHRIFTEN,
-    RASTER_GROESSEN, BG_PRESETS, SCHRIFTARTEN, LINIENSTAERKEN,
+    RASTER_GROESSEN, BG_PRESETS, RASTER_PRESETS, farbe_mischen, SCHRIFTARTEN, LINIENSTAERKEN,
     GRIFF_RADIUS, MIN_VP_GROESSE, PASTE_OFFSET_MM,
     TEXT_BREITE, TEXT_ZEILE, CAD_VERSALHOEHE, LW_PX_FAKTOR, BEM_RICHTUNGEN,
     BEFEHLE, PdfSeite, ist_dunkel,
     E_DEVICES, E_LINES, E_CABLE, E_CLAMPS, E_PIN, ELEKTRO_LAYER, FTEXT_LAYER,
     Layer, Layout, Element, Linie, Kreis, Bogen, Rechteck, Polylinie, Text,
-    Ellipse, Spline, Wand, _variantenname, Oeffnung, Raum, RAUM_LAYER, RAUM_LAYER_FARBE, WAND_LAYER, WAND_LAYER_FARBE,
+    Ellipse, Spline, Wand, Kabelkanal, kanal_kette, kanal_versatz, KANAL_LAYER, KANAL_LAYER_FARBE, kanal_formstueck, kanal_aus_koerper, _variantenname, Oeffnung, Raum, RAUM_LAYER, RAUM_LAYER_FARBE, Decke, Treppe, Dach, DACH_LAYER, DACH_LAYER_FARBE, DACH_VORGABE, TREPPE_LAYER, TREPPE_LAYER_FARBE, etage_basis, DECKE_LAYER, DECKE_LAYER_FARBE, DECKE_VORGABE, WAND_LAYER, WAND_LAYER_FARBE,
     wand_verknuepfen, wand_in_linien, wand_verbinden, wand_schliessen,
     Bemassung, Viewport, Schraffur, Bild, konturen_aus_elementen, bereich_an_punkt,
     AttributDefinition, Leitung, Verbindungspunkt, Querverweis,
     Verbindung, ElektroMaske, Klemme, Kabel, Koordinatenfeld, ZUSAMMENGESETZT,
     Koerper3D, Gruppe3D, Skizze3D, Bemassung3D, Text3D,
     vp_tags_eindeutig, LEITUNG_FARBE, UI_SCHRIFT,
-    BlockDefinition, BlockReferenz, BlockBibliothek,
+    BlockDefinition, BlockReferenz, BlockBibliothek, XrefElement,
     bogen_sweep, bogen_punkte, winkel_im_bogen, bogen_aus_3_punkten,
     bogen_mitte_start_ende, abstand_punkt_segment, naechster_punkt_segment,
     clip_polyline, gedrehtes_rechteck, punkt_in_gedrehtem_rechteck,
@@ -91,13 +96,13 @@ from katiecad.model.core import (
 )
 from katiecad.ui.dialogs import (
     farbe_waehlen, VON_LAYER,
-    MIT_LICENSE_TEXT, zeige_lizenz_fenster,
+    LICENSE_TEXT, zeige_lizenz_fenster,
     _LayoutNameDialog, BlattEigenschaftenDialog, PropertiesDialog, ViewportDialog,
     LayerDialog, LayerEditDialog, TextDialog, ArrayDialog, SchraffurDialog, DruckDialog,
     _BlockNameDialog, _BlockAuswahlDialog, BlockBrowserDialog,
-    BlockSpeichernDialog,
+    BlockSpeichernDialog, ImportZielDialog, XrefDialog,
     ProjektNeuDialog, AttributDefinitionDialog, BlockAttributeDialog,
-    MasstextDialog, WandDialog, OeffnungDialog, RaumDialog, BauteilkatalogDialog, SchnellauswahlDialog, SuchenErsetzenDialog, QuerverweisDialog, PruefungDialog, EigenschaftenPalette, VerbindungspunkteDialog, ProjektDruckDialog,
+    MasstextDialog, WandDialog, KanalDialog, OeffnungDialog, RaumDialog, DeckeDialog, TreppeDialog, DachDialog, EtageAnsichtDialog, BauteilkatalogDialog, SchnellauswahlDialog, SuchenErsetzenDialog, QuerverweisDialog, PruefungDialog, EigenschaftenPalette, VerbindungspunkteDialog, ProjektDruckDialog,
     VerbindungspunktDialog, VerbindungDialog, FestMaskeDialog,
     KoordinatenfeldDialog,
     TitleBlockDialog, DokumentationDialog, ListenAuswahlDialog, SchriftenDialog, ProjektEigenschaftenDialog,
@@ -125,9 +130,11 @@ ELEKTRO_WERKZEUGE = ("vpunkt", "verbindung", "leitung", "querverweis",
 # Style setup (tkinter-dependent, therefore here)
 # ============================================================
 # macOS: right mouse button = Button-2, middle = Button-3 (reversed on X11/Windows)
+# (the Kivy layer sends the X11 numbering on every system: right = 3, middle = 2)
 _MAC = sys.platform == "darwin"
-BTN_MITTE, BTN_RECHTS = ("3", "2") if _MAC else ("2", "3")
-_MITTE_MASKE = 0x400 if _MAC else 0x200          # event.state bit of the middle button
+_TK_MAC = _MAC and not tk.__name__.startswith("katiecad.ui.kt")    # real Tk (aqua) numbers the buttons differently
+BTN_MITTE, BTN_RECHTS = ("3", "2") if _TK_MAC else ("2", "3")
+_MITTE_MASKE = 0x400 if _TK_MAC else 0x200          # event.state bit of the middle button
 
 
 def _style_setup(root):
@@ -242,7 +249,39 @@ def geraete_aus_blattdaten_liste(app, j):
 MIN_FENSTER = (1010, 600)         # smallest window size in pixels (width, height)
 
 
-class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
+# Culling of large drawings (only above KULL_AB elements): elements outside the visible area
+# (plus KULL_RAND_PX margin) and sub-pixel elements are not drawn.
+KULL_AB = 800
+KULL_RAND_PX = 150
+_KULL_TYPEN = (Linie, Kreis, Bogen, Polylinie, Schraffur, Text)
+_KULL_WINZIG = (Linie, Kreis, Bogen, Polylinie)
+
+
+def _treppe_von_unten(app, el):
+    """True for a stair of the storey below while a single storey is shown (drawn dashed)."""
+    f = getattr(app, "_etage_filter", None)
+    return f is not None and getattr(el, "etage", f) != f
+
+
+def _etage_aus(app, el):
+    """True for building parts of another storey while a single storey is shown (view only)."""
+    f = getattr(app, "_etage_filter", None)
+    if f is None or getattr(el, "etage", None) is None:
+        return False
+    if isinstance(el, Dach):                # the roof hides the interior: not shown in a single storey
+        return True
+    if isinstance(el, Decke):
+        # slabs: the floor of the storey (ceiling slab of the storey below, or its own floor slab)
+        # stays, the ceiling above it is hidden so the interior can be seen
+        if el.art == "decke":
+            return el.etage != f - 1
+        return el.etage != f
+    if isinstance(el, Treppe):              # the stair that arrives from below stays visible
+        return el.etage != f and not (el.etage == f - 1 and el.durchbruch)
+    return el.etage != f
+
+
+class CadApp(TabsMixin, BlockleisteMixin, AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
     def __init__(self, root):
         self.root = root
         if _MAC:
@@ -289,6 +328,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
         self.layers = self._standard_layers(vorlage=True)
         self.aktiver_layer = tk.StringVar(value="0")
+        self.layer_anzeige = tk.StringVar(value="0")   # what the toolbar list shows
 
         self.elemente = []
 
@@ -306,7 +346,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.linientyp = tk.StringVar(value="Volllinie (schmal)")
         self.linienstaerke = tk.StringVar(value="0.35")      # number or "By layer"
         self.zeichenfarbe = FARBEN["cyan"]
-        self.eigene_farbe = tk.BooleanVar(value=True)
+        self.eigene_farbe = tk.BooleanVar(value=False)    # default "By layer" (colour follows the layer)
 
         self.kreis_modus = tk.StringVar(value="radius")
 
@@ -315,6 +355,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.text_schriftart = tk.StringVar(value="Arial")
 
         self.bg_modell = self._farbe_gueltig(_cfg_bg.get("bg_modell"), "#120a1f")
+        self.raster_farbe = self._farbe_gueltig(_cfg_bg.get("raster_farbe"), None)   # None = default
 
         self.view_modell = {"zoom": 1.5, "ox": 100, "oy": 700}
 
@@ -336,6 +377,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         }
 
         self.pan_start = None
+        self._modell_stand = None
+        self._ansicht_wartet = None
         self.letzter_punkt = None
         self.temp_ids = []
         self.aktuelle_polylinie = []
@@ -388,6 +431,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._mk_rolle = "haupt"
         self._mk_spiegel = "liste"
         self._kl_werte = {}
+        self._kl_darst = "kreis"      # terminal appearance: circle or box
         self._kl_aus = set()          # hidden fields of the next terminal
         self._mk_aus = set()          # hidden fields of the next device mask
         self._vp_richtungen = (0, 90, 180, 270)
@@ -398,6 +442,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._geraet_modus = False
 
         self._clipboard = []
+        self._clipboard_zeit = 0.0           # time of the copy (shared with other windows)
+        self._gesperrtes_blatt = None        # sheet file this window has locked
         self._clipboard_basispunkt = None
         self._clipboard_mit_basis = False
 
@@ -431,6 +477,19 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._bem_end_anzeige = tk.StringVar(value=tr("dlg.eig.end.pfeil"))
         self.bem_dez = tk.IntVar(value=2)
         self.dezimalkomma = tk.BooleanVar(value=(SPRACHE["aktuell"] != "en"))
+        self._datei_pfad = None            # file of the open single drawing (base of relative paths)
+        self.cursor_prozent = self._cursor_prozent_lesen()
+        self.bak_var = tk.BooleanVar(
+            value=lade_konfiguration().get("bak_anlegen") is not False)
+        self.root.after(800, self._autosave_wiederherstellen)
+        self.root.after(30000, self._autosave_tick)
+        self._xref_dlg = None
+        self._xref_neu_pfad = None
+        core.XREF_LADER = self._xref_datei_laden
+        core.XREF_BASIS = self._xref_basis
+        self.leistung_var = tk.BooleanVar(value=False)       # shows redraw times (not saved)
+        self.dxf_iso_var = tk.StringVar(
+            value="linien" if lade_konfiguration().get("dxf_iso") == "linien" else "text")
         self._pts = []
         self._bem_kreis = None
         self._snap_ausschluss = None
@@ -484,6 +543,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._vp_sperre_var = tk.BooleanVar(value=False)
         self._vp_status_var = tk.StringVar(value="")
 
+        self._tabs_init()                    # several drawings as tabs (ui/tabs.py)
         self._build_ui()
         self._bind_events()
         self._zeichne_raster()
@@ -491,6 +551,12 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._build_koord_bar()
 
         self.root.protocol("WM_DELETE_WINDOW", self.beenden)
+        self.root.bind("<Control-Tab>", lambda e: self.tab_wechsel_naechster(1))
+        self.root.bind("<Control-Shift-Tab>", lambda e: self.tab_wechsel_naechster(-1))
+        self.root.bind("<Control-ISO_Left_Tab>", lambda e: self.tab_wechsel_naechster(-1))
+        self.root.bind("<Control-w>", lambda e: (self.tab_schliessen(), "break")[1])
+        self.root.bind("<Control-W>", lambda e: (self.tab_schliessen(), "break")[1])
+        self._blockleiste_wiederherstellen()     # docked block browser (ui/blockleiste.py)
 
     # --------------------------------------------------------
     # Properties
@@ -560,21 +626,30 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def _mark_clean(self):
         self._dirty = False
+        SICH.loeschen(konfig_ordner(), os.getpid())      # nothing unsaved any more
         self._update_titel()
 
     def _update_titel(self):
+        self._blockleiste_wurzeln_pruefen()      # project blocks folder of the drawing shown
         basis = "KatieCAD"
         p = getattr(self, "projekt", None)
         if p is not None and p.blaetter:
             b = p.blaetter[p.aktiv]
             basis = f"KatieCAD \u2013 {p.name} \u2013 {p.nummer(p.aktiv)} {b.name}"
+            if getattr(p, "nur_seiten", False):
+                basis += f" ({tr('titel.seitenfenster')})"
         if self._dirty:
             self.root.title(f"{basis} *")
         else:
             self.root.title(basis)
+        if self._tabs_da() and not self._tab_wechsel_laeuft:
+            self._tab_leiste_zeichnen()
 
     def beenden(self):
-        if self._dirty:
+        if self._tabs_da() and len(self._dokumente) > 1:
+            if not self.tabs_alle_klaeren():            # asks for every changed tab
+                return
+        elif self._dirty:
             antwort = messagebox.askyesnocancel(
                 tr("msg.beenden_titel"), self._speichern_frage_text("beenden"),
                 parent=self.root)
@@ -583,6 +658,9 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             if antwort:
                 if not self.speichern():
                     return
+        SICH.loeschen(konfig_ordner(), os.getpid())      # normal exit: no recovery needed
+        FENSTER.freigeben(getattr(self, "_gesperrtes_blatt", None))
+        self.tabs_sperren_freigeben()
         self.root.destroy()
 
     # --------------------------------------------------------
@@ -632,6 +710,10 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             except tk.TclError:
                 pass
         zeichenflaechen = {str(self.canvas)}
+        for k in getattr(self, "_kacheln", None) or ():
+            zeichenflaechen.add(str(k.canvas))
+        if getattr(self, "_kachel_original", None) is not None:
+            zeichenflaechen.add(str(self._kachel_original))
         v = getattr(self, "_ansicht3d", None)
         if v is not None and getattr(v, "canvas", None) is not None:
             zeichenflaechen.add(str(v.canvas))
@@ -685,6 +767,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._retranslate_ui()
 
     def _retranslate_ui(self):
+        Tooltip.alle_schliessen()            # no tip of a rebuilt (destroyed) button stays behind
         self._build_menu()
         self._build_toolbars()
         self._toolbar_anordnen()
@@ -865,6 +948,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._clipboard = [el.to_dict() for el in self.auswahl]
         self._clipboard_basispunkt = None
         self._clipboard_mit_basis = False
+        self._zwischenablage_teilen()
         self.status.set(f"{len(self._clipboard)} " +
                         (tr("txt.0064")))
         return "break"
@@ -886,14 +970,39 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._clipboard = [el.to_dict() for el in self.auswahl]
         self._clipboard_basispunkt = None
         self._clipboard_mit_basis = False
+        self._zwischenablage_teilen()
         self.auswahl_loeschen()
         self.status.set(f"{len(self._clipboard)} " +
                         (tr("txt.0065")))
         return "break"
 
+    def _zwischenablage_teilen(self):
+        """What was copied here can be pasted in every KatieCAD window (common/fenster.py)."""
+        self._clipboard_zeit = FENSTER.zwischenablage_schreiben(
+            konfig_ordner(), self._clipboard, self._clipboard_basispunkt,
+            self._clipboard_mit_basis)
+
+    def _zwischenablage_holen(self):
+        """Takes a newer copy made in another KatieCAD window."""
+        d = FENSTER.zwischenablage_lesen(konfig_ordner())
+        if d is None or d.get("pid") == os.getpid():
+            return
+        try:
+            zeit = float(d.get("zeit") or 0)
+        except (TypeError, ValueError):
+            return
+        if zeit <= getattr(self, "_clipboard_zeit", 0.0):
+            return
+        b = d.get("basis")
+        self._clipboard = [e for e in d["elemente"] if isinstance(e, dict)]
+        self._clipboard_basispunkt = (float(b[0]), float(b[1])) if b and len(b) >= 2 else None
+        self._clipboard_mit_basis = bool(d.get("mit_basis")) and self._clipboard_basispunkt is not None
+        self._clipboard_zeit = zeit
+
     def einfuegen(self, event=None):
         if self._paste_aktiv:
             self._paste_abbrechen()
+        self._zwischenablage_holen()
         if not self._clipboard:
             self.status.set(tr("msg.zwischenablage_leer"))
             return "break"
@@ -1047,6 +1156,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
     def _build_ui(self):
         self._build_menu()
         self.tb1 = ttk.Frame(self.root, padding=4)      # tools
+        self.tbB = ttk.Frame(self.root, padding=4)      # building
         self.tbE = ttk.Frame(self.root, padding=4)      # electrical
         self.tbD = ttk.Frame(self.root, padding=4)      # 3D
         self.tb2 = ttk.Frame(self.root, padding=4)
@@ -1096,6 +1206,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.root.option_add('*Menu.foreground', FARBEN["cyan"])
         self.root.option_add('*Menu.activeBackground', FARBEN["cyan"])
         self.root.option_add('*Menu.activeForeground', FARBEN["bg_dunkel"])
+        # frame of the context menus drawn by the Kivy layer: like the drawing area's frame
+        self.root.option_add('*Menu.borderColor', FARBEN["rand"])
         # Drop-down lists of the comboboxes (otherwise light/inconsistent on Linux/Mac)
         self.root.option_add('*TCombobox*Listbox.background', FARBEN["bg_hell"])
         self.root.option_add('*TCombobox*Listbox.foreground', FARBEN["cyan"])
@@ -1113,16 +1225,18 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                           activebackground=FARBEN["cyan"],
                           activeforeground=FARBEN["bg_dunkel"])
         m_datei.add_command(label=tr("menu.datei.neu"), command=self.neu)
+        m_datei.add_command(label=tr("menu.datei.tab_schliessen"), command=self.tab_schliessen)
         m_datei.add_command(label=tr("menu.datei.oeffnen"), command=self.oeffnen)
         m_datei.add_command(label=tr("menu.datei.speichern"), command=self.speichern,
                             accelerator=tr("txt.0254"))
+        m_datei.add_command(label=tr("menu.datei.speichern_unter"), command=self.speichern_unter,
+                            accelerator=tr("txt.0254").replace("+S", "+Umschalt+S" if SPRACHE["aktuell"] == "de" else "+Shift+S"))
+        m_datei.add_checkbutton(label=tr("menu.datei.bak"), variable=self.bak_var,
+                                command=self._bak_umschalten)
+        m_datei.add_command(label=tr("menu.datei.autosave"), command=self._autosave_einstellen)
         m_datei.add_separator()
-        m_datei.add_command(label=tr("menu.datei.import_dxf"), command=self.import_dxf)
-        m_datei.add_command(label=tr("menu.datei.import_dwg"), command=self.import_dwg)
-        m_datei.add_command(label=tr("menu.datei.import_pdf"), command=self.import_pdf)
-        m_datei.add_command(label=tr("menu.datei.import_bild"), command=self.import_bild)
-        m_datei.add_command(label=tr("menu.datei.export_dxf"), command=self.export_dxf)
-        m_datei.add_command(label=tr("menu.datei.export_dwg"), command=self.export_dwg)
+        m_datei.add_command(label=tr("menu.datei.import"), command=self.import_datei)
+        m_datei.add_command(label=tr("menu.datei.export"), command=self.export_datei)
         m_datei.add_separator()
         m_datei.add_command(label=tr("menu.datei.drucken"), command=self.drucken)
         m_datei.add_separator()
@@ -1162,7 +1276,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         m_projekt.add_separator()
         m_projekt.add_command(label=tr("menu.projekt.drucken"),
                               command=self.projekt_drucken)
-        m_projekt.add_command(label=tr("menu.datei.export_projekt_dxf"),
+        m_projekt.add_command(label=tr("menu.datei.export_projekt"),
                               command=self.projekt_dxf_exportieren)
         m_projekt.add_separator()
         m_projekt.add_command(label=tr("menu.projekt.nummerieren"),
@@ -1218,6 +1332,10 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                             command=lambda: self._op_start("scale"))
         m_bearb.add_command(label=tr("menu.bearbeiten.spiegeln"),
                             command=lambda: self._op_start("mirror"))
+        m_bearb.add_cascade(label=tr("menu.bearbeiten.reihenfolge"),
+                            menu=self._reihenfolge_menue(
+                                m_bearb, tearoff=0, bg=FARBEN["bg_mittel"], fg=FARBEN["cyan"],
+                                activebackground=FARBEN["cyan"], activeforeground=FARBEN["bg_dunkel"]))
         m_bearb.add_command(label=tr("menu.bearbeiten.strecken"),
                             command=lambda: self._op_start("stretch"))
         m_bearb.add_command(label=tr("menu.bearbeiten.reihe"),
@@ -1300,10 +1418,22 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                            command=lambda: self._werkzeug_aus_menue("tuer"))
         m_einf.add_command(label=tr("menu.einfuegen.fenster"),
                            command=lambda: self._werkzeug_aus_menue("fenster"))
+        m_einf.add_command(label=tr("menu.einfuegen.durchbruch"),
+                           command=lambda: self._werkzeug_aus_menue("durchbruch"))
         m_einf.add_command(label=tr("menu.wand.verbinden"), command=self.wand_verbinden_befehl)
         m_einf.add_command(label=tr("menu.wand.schraffur"), command=self.wand_schraffur_umschalten)
         m_einf.add_command(label=tr("menu.einfuegen.raum"),
                            command=lambda: self._werkzeug_aus_menue("raum"))
+        m_einf.add_command(label=tr("menu.einfuegen.decke"),
+                           command=lambda: self._werkzeug_aus_menue("decke"))
+        m_einf.add_command(label=tr("menu.einfuegen.dach"),
+                           command=lambda: self._werkzeug_aus_menue("dach"))
+        m_einf.add_command(label=tr("menu.einfuegen.treppe"),
+                           command=lambda: self._werkzeug_aus_menue("treppe"))
+        m_einf.add_command(label=tr("menu.einfuegen.kanal"),
+                           command=lambda: self._werkzeug_aus_menue("kanal"))
+        m_einf.add_command(label=tr("menu.einfuegen.kanalverb"),
+                           command=lambda: self._werkzeug_aus_menue("kanalverb"))
         m_einf.add_separator()
         m_einf.add_command(label=tr("menu.einfuegen.text"),
                            command=lambda: self._werkzeug_aus_menue("text"))
@@ -1357,11 +1487,15 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                        bg=FARBEN["bg_mittel"], fg=FARBEN["cyan"],
                        activebackground=FARBEN["cyan"],
                        activeforeground=FARBEN["bg_dunkel"])
-        for _name in ("werkzeug", "elektro", "3d"):
+        for _name in ("werkzeug", "bau", "elektro", "3d"):
             m_n = tk.Menu(m_tb, tearoff=0, bg=FARBEN["bg_mittel"], fg=FARBEN["cyan"],
                           activebackground=FARBEN["cyan"],
                           activeforeground=FARBEN["bg_dunkel"])
-            for _pos in ("oben", "unten", "rechts"):
+            m_n.add_checkbutton(label=tr("menu.ansicht.tb_anzeigen"), variable=self.toolbar_sicht_var(_name),
+                                command=lambda n=_name: self.toolbar_sichtbar_setzen(
+                                    n, self.toolbar_sicht_var(n).get()))
+            m_n.add_separator()
+            for _pos in ("oben", "unten", "links", "rechts"):
                 m_n.add_command(label=tr("menu.ansicht.tb_" + _pos),
                                 command=lambda p=_pos, n=_name: self.toolbar_position_setzen(p, n))
             m_n.add_separator()
@@ -1370,9 +1504,25 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             m_n.add_command(label=tr("menu.ansicht.tb_zurueck"),
                             command=lambda n=_name: self.toolbar_verschieben(n, 1))
             m_tb.add_cascade(label=tr("menu.ansicht.tb_" + _name), menu=m_n)
+        m_tb.add_separator()
+        m_tb.add_command(label=tr("menu.ansicht.tb_alle"), command=self.toolbar_alle_einblenden)
+        m_tb.add_command(label=tr("menu.ansicht.tb_standard"), command=self.toolbar_standard)
         m_ansicht.add_cascade(label=tr("menu.ansicht.tb"), menu=m_tb)
+        m_ansicht.add_command(label=tr("menu.ansicht.etage") + "...", command=self.etage_dialog)
         m_ansicht.add_command(label=tr("menu.ansicht.zoom_grenzen"),
                               command=self.zoom_grenzen)
+        m_ansicht.add_separator()
+        m_ansicht.add_checkbutton(label=tr("menu.ansicht.kacheln"),
+                                  variable=self._kacheln_var(), command=self.kacheln_umschalten)
+        m_ansicht.add_command(label=tr("menu.ansicht.kacheln_gleich"),
+                              command=self._kacheln_gleich)
+        m_bl = tk.Menu(m_ansicht, tearoff=0)
+        for seite, text in (("", "menu.ansicht.blockleiste.aus"),
+                            ("links", "menu.ansicht.blockleiste.links"),
+                            ("rechts", "menu.ansicht.blockleiste.rechts")):
+            m_bl.add_radiobutton(label=tr(text), value=seite, variable=self._blockleiste_var(),
+                                 command=lambda s=seite: self.blockleiste_setzen(s))
+        m_ansicht.add_cascade(label=tr("menu.ansicht.blockleiste"), menu=m_bl)
         m_ansicht.add_separator()
         m_ansicht.add_command(label=tr("menu.ansicht.reset"),
                               command=self._reset_view)
@@ -1403,6 +1553,9 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         m_bloecke.add_separator()
         m_bloecke.add_command(label=tr("menu.einfuegen.block_aufloesen"),
                               command=self.block_aufloesen)
+        m_bloecke.add_separator()
+        m_bloecke.add_command(label=tr("menu.bloecke.xref"), command=self.xref_verwalten)
+        m_bloecke.add_command(label=tr("menu.bloecke.xref_hinzu"), command=self.xref_hinzufuegen)
         menubar.add_cascade(label=tr("menu.bloecke"), menu=m_bloecke)
 
         # Electrical
@@ -1475,7 +1628,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                             bg=FARBEN["bg_mittel"], fg=FARBEN["cyan"],
                             activebackground=FARBEN["cyan"],
                             activeforeground=FARBEN["bg_dunkel"])
-        for _sp in ("de", "en", "es"):
+        for _sp in ("de", "en", "es", "fr"):
             m_sprache.add_radiobutton(label=tr("menu.sprache." + _sp), value=_sp,
                                       variable=self.sprache_var,
                                       command=lambda sp=_sp: self.sprache_wechseln(sp))
@@ -1492,9 +1645,21 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                             command=lambda: self.bg_waehlen("modell"))
         m_einst.add_command(label=tr("menu.ansicht.bg_layout"),
                             command=lambda: self.bg_waehlen("layout"))
+        m_einst.add_command(label=tr("menu.ansicht.rasterfarbe"), command=self.raster_farbe_waehlen)
+        m_einst.add_command(label=tr("menu.ansicht.rasterfarbe_std"),
+                            command=lambda: self._raster_farbe_setzen(None))
         m_einst.add_separator()
         m_einst.add_command(label=tr("menu.ansicht.schriften"),
                             command=self.schriften_verwalten)
+        m_dxfiso = tk.Menu(m_einst, tearoff=0, bg=FARBEN["bg_mittel"], fg=FARBEN["cyan"],
+                           activebackground=FARBEN["cyan"],
+                           activeforeground=FARBEN["bg_dunkel"])
+        for _w in ("text", "linien"):
+            m_dxfiso.add_radiobutton(label=tr("menu.einst.dxfiso." + _w), value=_w,
+                                     variable=self.dxf_iso_var, command=self._dxf_iso_gesetzt)
+        m_einst.add_cascade(label=tr("menu.einst.dxfiso"), menu=m_dxfiso)
+        m_einst.add_checkbutton(label=tr("menu.einst.leistung"), variable=self.leistung_var,
+                                command=self.redraw)
         menubar.add_cascade(label=tr("menu.einstellungen"), menu=m_einst)
 
         # Help
@@ -1549,6 +1714,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         menu bar at the top of the screen. KATIECAD_NATIVE_MENU=1 forces the native bar."""
         if os.environ.get("KATIECAD_NATIVE_MENU"):
             return False
+        if getattr(tk, "KT_SCHICHT", False):
+            return True            # Kivy layer: no native menu bar exists, also not on the Mac
         try:
             return self.root.tk.call("tk", "windowingsystem") in ("x11", "win32")
         except tk.TclError:
@@ -1562,7 +1729,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def _build_toolbars(self):
         self._wz_knoepfe = {}
-        for attr in ("tb1", "tbE", "tbD", "tb2", "tb3"):
+        for attr in ("tb1", "tbB", "tbE", "tbD", "tb2", "tb3"):
             if not hasattr(self, attr):
                 frm = ttk.Frame(self.root, padding=4)
                 frm.pack(side=tk.TOP, fill=tk.X)
@@ -1580,12 +1747,19 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         ttk.Label(tb, text=tr("tb.werkzeug"), style="Title.TLabel").pack(side=tk.LEFT, padx=(0, 4))
         for key in ("auswahl", "linie", "polylinie", "kreis", "bogen",
                     "ellipse", "spline", "rechteck", "text", "bemassung",
-                    "stutzen", "brechen", "wand", "tuer", "fenster", "wandverb", "raum"):
+                    "stutzen", "brechen"):
             self._werkzeug_knopf(tb, key, FARBEN["cyan"])
         self._befehl_knopf(tb, "laenge", FARBEN["cyan"], self.laenge_start)
         self._befehl_knopf(tb, "suchen", FARBEN["cyan"], self.suchen_ersetzen)
         self._umschalt_knopf(tb, "manip", FARBEN["cyan"], self._manip_var,
                              lambda: self.manipulator_setzen(self._manip_var.get()))
+
+        # --- Toolbar building (own bar) ---
+        tb = self.tbB
+        self._leisten_griff(tb, "bau")
+        ttk.Label(tb, text=tr("tb.bau"), style="Title.TLabel").pack(side=tk.LEFT, padx=(0, 4))
+        for key in ("wand", "tuer", "fenster", "durchbruch", "wandverb", "raum", "decke", "dach", "treppe", "kanal", "kanalverb"):
+            self._werkzeug_knopf(tb, key, FARBEN["cyan"])
 
         # --- Toolbar electrical (own bar) ---
         tb = self.tbE
@@ -1613,10 +1787,13 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             self._befehl_knopf(tb, key, FARBEN["cyan"],
                                lambda c=cmd: self.ansicht3d_befehl(c))
 
+        for _n in ("werkzeug", "bau", "elektro", "3d"):          # right click: hide / show bars
+            self._toolbar_rechtsklick_binden(self._leiste(_n), _n)
+
         # --- Toolbar 2 ---
         tb2 = self.tb2
         ttk.Label(tb2, text=tr("tb.layer"), style="Title.TLabel").pack(side=tk.LEFT)
-        self.layer_cb = ttk.Combobox(tb2, textvariable=self.aktiver_layer,
+        self.layer_cb = ttk.Combobox(tb2, textvariable=self.layer_anzeige,
                                      values=list(self.layers.keys()),
                                      width=16, state="readonly")
         self.layer_cb.pack(side=tk.LEFT, padx=4)
@@ -1768,6 +1945,18 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.bg_preset_cb.pack(side=tk.LEFT, padx=2)
         self.bg_preset_cb.bind("<<ComboboxSelected>>",
                                self._bg_preset_angewendet)
+        ttk.Label(tb3, text="  " + tr("tb.rasterfarbe"), style="Title.TLabel").pack(side=tk.LEFT)
+        self.raster_farb_btn = self._farb_swatch(
+            tb3, self.raster_farbe or self._raster_farben_standard(), self.raster_farbe_waehlen)
+        self.raster_farb_btn.pack(side=tk.LEFT, padx=4)
+        self.raster_preset_cb = ttk.Combobox(
+            tb3, width=14, state="readonly",
+            values=[tr("dlg.rasterfarbe.standard")]
+            + [tr("dlg.rasterfarbe.preset_%d" % i) for i in range(len(RASTER_PRESETS))])
+        self.raster_preset_cb.pack(side=tk.LEFT, padx=2)
+        self._farb_combos_aktualisieren()
+        self.raster_preset_cb.bind("<<ComboboxSelected>>", self._raster_preset_angewendet)
+        self._farb_combos_aktualisieren()
 
     def _build_eingabeleiste(self):
         self.frame_eingabe = ttk.Frame(self.root, padding=(6, 4))
@@ -1777,7 +1966,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.lbl_eingabe.pack(side=tk.LEFT, padx=(0, 6))
         self.entry_eingabe = ttk.Entry(self.frame_eingabe,
                                        textvariable=self.eingabe_var,
-                                       width=28, font=("Consolas", 11))
+                                       width=52, font=("Consolas", 11))
         self.entry_eingabe.pack(side=tk.LEFT, padx=4)
         self.entry_eingabe.bind("<Return>", self._eingabe_enter)
         self.lbl_hinweis = ttk.Label(self.frame_eingabe, text="",
@@ -2094,15 +2283,27 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         wz = self.aktives_werkzeug.get()
         if wz == "wand":
             self._wand_werkzeug_start()
-        elif wz in ("tuer", "fenster"):
+        elif wz in ("tuer", "fenster", "durchbruch"):
             self._wand_layer_sicherstellen()
             self._oeffnung_vorgabe_dialog(wz)
         elif wz == "wandverb":
             self._wand_verb_erste = None
             self.status.set(tr("msg.wand.verb_erste"))
+        elif wz == "kanal":
+            self._kanal_werkzeug_start()
+        elif wz == "kanalverb":
+            self._kanal_layer_sicherstellen()
+            self._kanal_verb_erste = None
+            self.status.set(tr("msg.kanal.verb_erste"))
         elif wz == "raum":
             self._raum_layer_sicherstellen()
             self.status.set(tr("msg.raum.klick"))
+        elif wz == "decke":
+            self._decke_werkzeug_start()
+        elif wz == "dach":
+            self._dach_werkzeug_start()
+        elif wz == "treppe":
+            self._treppe_werkzeug_start()
 
     def _bem_art_starten(self, art):
         """Activates the dimension tool with radius/diameter preselected."""
@@ -2445,6 +2646,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         bg = self.bg_modell if not self._ist_layout() else self.bg_layout
         self.canvas.config(bg=bg)
         self.bg_btn.config(bg=bg)
+        self._farb_combos_aktualisieren()
         self._zeichne_raster()
         self.redraw()
         self._viewport_modus_anzeige_aktualisieren()
@@ -2478,19 +2680,119 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
            (bereich == "layout" and aktuell_layout):
             self.canvas.config(bg=hexc)
             self.bg_btn.config(bg=hexc)
+            if not self.raster_farbe:
+                self.raster_farb_btn.config(bg=self._raster_farben_standard())
             self.redraw()
+            self._farb_combos_aktualisieren()
             self._zeichne_raster()
         self._mark_dirty()
+
+    def _farb_combos_aktualisieren(self):
+        """Background / grid lists always show a text: the preset name of the current colour,
+        otherwise "Own colour" (the lists are read-only, an empty field looked unfinished)."""
+        eigene = tr("dlg.farbe.eigene")
+        try:
+            bg = (self.bg_layout if self._ist_layout() else self.bg_modell).lower()
+            self.bg_preset_cb.set(next((n for n, h in self._bg_preset_map.items() if h.lower() == bg), eigene))
+            if not self.raster_farbe:
+                self.raster_preset_cb.set(tr("dlg.rasterfarbe.standard"))
+            else:
+                rf = self.raster_farbe.lower()
+                self.raster_preset_cb.set(next(
+                    (tr("dlg.rasterfarbe.preset_%d" % i) for i, h in enumerate(RASTER_PRESETS.values())
+                     if h.lower() == rf), eigene))
+        except (AttributeError, tk.TclError):
+            pass
+
+    def _raster_farben(self):
+        """(dot, minor line, major line, dot outline) mixed from the chosen grid colour and the
+        model background; the default colours are used while no colour is chosen."""
+        bg = self.bg_modell
+        f = self.raster_farbe
+        return (farbe_mischen(bg, f, 0.70), farbe_mischen(bg, f, 0.22),
+                farbe_mischen(bg, f, 0.45), farbe_mischen(bg, f, 0.50))
+
+    def raster_farbe_waehlen(self):
+        aktuell = self.raster_farbe or self._raster_farben_standard()
+        hexc = farbe_waehlen(self.root, aktuell, tr("tb.rasterfarbe"), presets=RASTER_PRESETS,
+                             preset_praefix="dlg.rasterfarbe.preset_")
+        if hexc:
+            self._raster_farbe_setzen(hexc)
+
+    def _raster_farben_standard(self):
+        return "#7a5ab8" if ist_dunkel(self.bg_modell) else "#909090"
+
+    def _raster_farbe_setzen(self, hexc):
+        """hexc = '#rrggbb' or None (back to the default); remembered in the program settings."""
+        self.raster_farbe = hexc
+        daten = lade_konfiguration()
+        if hexc:
+            daten["raster_farbe"] = hexc
+        else:
+            daten.pop("raster_farbe", None)
+        speichere_konfiguration(daten)
+        try:
+            self.raster_farb_btn.config(bg=hexc or self._raster_farben_standard())
+        except (AttributeError, tk.TclError):
+            pass
+        self._farb_combos_aktualisieren()
+        self._zeichne_raster()
+
+    def _raster_preset_angewendet(self, event=None):
+        name = self.raster_preset_cb.get()
+        if name == tr("dlg.rasterfarbe.standard"):
+            self._raster_farbe_setzen(None)
+            return
+        for i, hexf in enumerate(RASTER_PRESETS.values()):
+            if tr("dlg.rasterfarbe.preset_%d" % i) == name:
+                self._raster_farbe_setzen(hexf)
+                return
 
     def _bg_preset_angewendet(self, event=None):
         hexf = self._bg_preset_map.get(self.bg_preset_cb.get())
         if hexf:
             self._bg_setzen("layout" if self._ist_layout() else "modell", hexf)
 
+    def _layer_auswahl(self):
+        """Selected objects that have a layer."""
+        return [e for e in self.auswahl if not isinstance(e, Viewport) and hasattr(e, "layer")]
+
+    def _layer_anzeige_nachziehen(self):
+        """The layer list shows the layer of the selected object(s) (or 'varies'); with
+        nothing selected, or while drawing, the current layer for new objects."""
+        ziele = (self._layer_auswahl()
+                 if self.aktives_werkzeug.get() == "auswahl" else [])
+        namen = {e.layer for e in ziele}
+        if not namen:
+            text = self.aktiver_layer.get()
+        elif len(namen) == 1:
+            text = next(iter(namen))
+        else:
+            text = tr("dlg.eig.verschieden")
+        if self.layer_anzeige.get() != text:
+            self.layer_anzeige.set(text)
+
     def _layer_gewechselt(self, event=None):
+        """Layer list of the toolbar. With a selection the chosen layer is given to the
+        selected objects (like in AutoCAD) and the current layer for new objects stays;
+        without a selection it becomes the current layer."""
+        neu = self.layer_anzeige.get()
+        ziele = self._layer_auswahl() if self.aktives_werkzeug.get() == "auswahl" else []
+        if ziele and neu in self.layers:
+            self._snapshot()
+            for el in ziele:
+                el.layer = neu
+            self._mark_dirty()
+            self.redraw()
+            self._layer_info_aktualisieren()
+            self.status.set(tr("msg.layer.zugewiesen", layer=neu, n=len(ziele)))
+            return
+        if neu in self.layers:
+            self.aktiver_layer.set(neu)
         self._layer_info_aktualisieren()
 
     def _layer_info_aktualisieren(self):
+        self._layer_anzeige_nachziehen()
         self._farb_swatch_aktualisieren()
         l = self.layers.get(self.aktiver_layer.get())
         if l:
@@ -2504,7 +2806,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         liste = self.elemente if not self._ist_layout() else self.layout_elemente
         cw = self.canvas.winfo_width() or 1200
         ch = self.canvas.winfo_height() or 700
-        if not liste:
+        if not liste and not self._ist_layout():
             self.view["zoom"] = 1.5
             self.view["ox"] = cw / 2
             self.view["oy"] = ch / 2
@@ -2513,8 +2815,21 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             self.status.set(tr("txt.0070"))
             return
         xs, ys = [], []
+        if self._ist_layout():          # in a layout the sheet itself always counts (empty sheet too)
+            pb, ph = ZEICHNUNGSFORMATE[self.layout_format]
+            xs.extend([0.0, float(pb)])
+            ys.extend([0.0, float(ph)])
         for el in liste:
-            b = el.bbox()
+            if not self._ist_layout():                 # hidden layers do not count
+                l = self.layers.get(getattr(el, "layer", None))
+                if (l is not None and not l.sichtbar) or _etage_aus(self, el):
+                    continue
+            try:
+                b = el.bbox()
+            except Exception:
+                continue
+            if not b or not all(isinstance(w, (int, float)) and math.isfinite(w) for w in b[:4]):
+                continue
             xs.extend([b[0], b[2]])
             ys.extend([b[1], b[3]])
         if not xs or not ys:
@@ -2530,7 +2845,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         neuer_zoom = min(zoom_x, zoom_y)
         cx = (minx + maxx) / 2
         cy = (miny + maxy) / 2
-        self.view["zoom"] = max(0.001, neuer_zoom)
+        self.view["zoom"] = max(1e-7, neuer_zoom)       # large drawings (mm) need very small zooms
         self.view["ox"] = cw / 2 - cx * self.view["zoom"]
         self.view["oy"] = ch / 2 + cy * self.view["zoom"]
         self.redraw()
@@ -2597,7 +2912,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.root.bind("<Control-p>", lambda e: self.drucken())
         self.root.bind("<Control-P>", lambda e: self.drucken())
         self.root.bind("<Control-s>", lambda e: self.speichern())
-        self.root.bind("<Control-S>", lambda e: self.speichern())
+        self.root.bind("<Control-S>", lambda e: self.speichern_unter())
         self.root.bind("<Control-f>", lambda e: self.suchen_ersetzen())
         self.root.bind("<Control-F>", lambda e: self.suchen_ersetzen())
         self.root.bind("<Control-b>", lambda e: self.block_liste())
@@ -2605,6 +2920,70 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.root.bind("<g>", self.zoom_grenzen)
         self.root.bind("<G>", self.zoom_grenzen)
         self.entry_eingabe.bind("<Tab>", self._on_tab)
+        self._eingabe_text_schutz()
+        self.root.bind_all("<ButtonRelease>", lambda e: self.root.after(40, self._eingabe_fokus_pruefen),
+                           add="+")
+        self.root.after(600, self._eingabe_fokus_pflegen)
+
+    # ---- command line: always ready for typing ---------------------------
+    def _eingabe_hat_text(self):
+        """True while the command line has the focus and contains text (then keys such as
+        Delete, G, Ctrl+C/V act on the text, not on the drawing)."""
+        try:
+            return (self.root.focus_get() is self.entry_eingabe
+                    and bool(self.entry_eingabe.get()))
+        except Exception:
+            return False
+
+    def _eingabe_text_schutz(self):
+        """Global shortcuts (Delete, G, Ctrl+...) do nothing while text is typed in the line."""
+        def schuetzen(taste, name):
+            ziel = getattr(self, name)
+            self.root.bind(taste, lambda e, z=ziel: None if self._eingabe_hat_text() else z(e))
+        for taste, name in (("<g>", "zoom_grenzen"), ("<G>", "zoom_grenzen"),
+                            ("<Control-c>", "kopieren"), ("<Control-C>", "kopieren"),
+                            ("<Control-x>", "ausschneiden"), ("<Control-X>", "ausschneiden"),
+                            ("<Control-v>", "einfuegen"), ("<Control-V>", "einfuegen")):
+            schuetzen(taste, name)
+        for taste, f in (("<Delete>", lambda e: self.auswahl_loeschen()),
+                         ("<Control-a>", lambda e: self.alle_markieren()),
+                         ("<Control-A>", lambda e: self.alle_markieren()),
+                         ("<Control-z>", lambda e: self.undo()),
+                         ("<Control-Z>", lambda e: self.undo()),
+                         ("<Control-y>", lambda e: self.redo())):
+            self.root.bind(taste, lambda e, f=f: None if self._eingabe_hat_text() else f(e))
+
+    _EINGABE_FELDER = ("Entry", "TEntry", "Text", "TCombobox", "Spinbox", "TSpinbox",
+                       "Listbox", "Treeview")
+
+    def _eingabe_fokus_pruefen(self):
+        """The command line gets the keyboard focus whenever no extra window is open and no
+        other input field (or list) is being used."""
+        try:
+            e = self.entry_eingabe
+            if not e.winfo_viewable():
+                return
+            for w in self.root.winfo_children():           # dialogs / extra windows
+                if isinstance(w, tk.Toplevel) and w.winfo_viewable():
+                    return
+            if self.root.grab_current() is not None:
+                return
+            f = self.root.focus_get()
+            if f is e:
+                return
+            if f is not None and (isinstance(f, tk.Menu)
+                                  or f.winfo_class() in self._EINGABE_FELDER):
+                return
+            e.focus_set()
+        except Exception:
+            pass
+
+    def _eingabe_fokus_pflegen(self):
+        self._eingabe_fokus_pruefen()
+        try:
+            self.root.after(400, self._eingabe_fokus_pflegen)
+        except Exception:
+            pass
 
     def _on_tab(self, event):
         self.entry_eingabe.insert(tk.INSERT, "  ")
@@ -2649,7 +3028,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             self.status.set(tr("txt.0072"))
             self.redraw()
             return
-        if wz_e in ("wand", "raum") and self.aktuelle_polylinie:
+        if wz_e in ("wand", "raum", "decke", "dach", "kanal") and self.aktuelle_polylinie:
             # a wall / room in progress is discarded; the tool stays active (a second ESC
             # with nothing in progress goes back to the selection)
             self.aktuelle_polylinie = []
@@ -2660,7 +3039,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             self._eingabe_zuruecksetzen()
             self._update_eingabe_hinweis()
             self.redraw()
-            self.status.set(tr("msg.wand.klick" if wz_e == "wand" else "msg.raum.klick"))
+            self.status.set(tr({"wand": "msg.wand.klick", "kanal": "msg.kanal.klick",
+                                "decke": "msg.decke.klick", "dach": "msg.dach.klick"}.get(wz_e, "msg.raum.klick")))
             return
         if self._griff_drag_el is not None:
             self._griff_drag_el = None
@@ -2821,7 +3201,10 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         h = c.winfo_height() or 700
         v = self.view
         dunkel = ist_dunkel(self.bg_modell)
-        if dunkel:
+        if self.raster_farbe:
+            farbe_punkt, farbe_linie_klein, farbe_linie_gross, rand_farbe = self._raster_farben()
+            farbe_achse = FARBEN["cyan"] if dunkel else FARBEN["cyan_dunkel"]
+        elif dunkel:
             farbe_punkt = "#322352"
             farbe_linie_klein = "#1c132d"
             farbe_linie_gross = "#2c1c47"
@@ -2842,36 +3225,33 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             # large screens (memory/CPU).
             while (w / step_px + 1) * (h / step_px + 1) > 6000:
                 step_px *= 5
-        haupt_step = step_px * 5
         ox = v["ox"]
         oy = v["oy"]
+        # Cell index counted from the origin (integers, no float drift): every 5th line is a
+        # major line, so a major cell always consists of 5 x 5 small cells at any zoom.
+        i0, i1 = math.floor(-ox / step_px), math.ceil((w - ox) / step_px)
+        j0, j1 = math.floor(-oy / step_px), math.ceil((h - oy) / step_px)
         if self.raster_punktiert.get():
-            x = ox - int(ox / step_px + 1) * step_px
-            while x < w:
-                y = oy - int(oy / step_px + 1) * step_px
-                while y < h:
+            for i in range(i0, i1 + 1):
+                x = round(ox + i * step_px)
+                for j in range(j0, j1 + 1):
+                    y = round(oy + j * step_px)
                     c.create_oval(x - 1.5, y - 1.5, x + 1.5, y + 1.5,
                                   fill=farbe_punkt, outline=rand_farbe,
                                   width=1, tags="raster")
-                    y += step_px
-                x += step_px
         else:
-            x = ox - int(ox / step_px + 1) * step_px
-            while x < w:
-                ist_haupt = abs((x - ox) % haupt_step) < 2
-                farbe = farbe_linie_gross if ist_haupt else farbe_linie_klein
-                breite = 2 if ist_haupt else 1
-                c.create_line(x, 0, x, h, fill=farbe, width=breite, tags="raster")
-                x += step_px
-            y = oy - int(oy / step_px + 1) * step_px
-            while y < h:
-                ist_haupt = abs((oy - y) % haupt_step) < 2
-                farbe = farbe_linie_gross if ist_haupt else farbe_linie_klein
-                breite = 2 if ist_haupt else 1
-                c.create_line(0, y, w, y, fill=farbe, width=breite, tags="raster")
-                y += step_px
-        c.create_line(0, oy, w, oy, fill=farbe_achse, width=2, tags="raster")
-        c.create_line(ox, 0, ox, h, fill=farbe_achse, width=2, tags="raster")
+            for i in range(i0, i1 + 1):
+                ist_haupt = i % 5 == 0
+                x = round(ox + i * step_px)
+                c.create_line(x, 0, x, h, width=2 if ist_haupt else 1, tags="raster",
+                              fill=farbe_linie_gross if ist_haupt else farbe_linie_klein)
+            for j in range(j0, j1 + 1):
+                ist_haupt = j % 5 == 0
+                y = round(oy + j * step_px)
+                c.create_line(0, y, w, y, width=2 if ist_haupt else 1, tags="raster",
+                              fill=farbe_linie_gross if ist_haupt else farbe_linie_klein)
+        c.create_line(0, round(oy), w, round(oy), fill=farbe_achse, width=2, tags="raster")
+        c.create_line(round(ox), 0, round(ox), h, fill=farbe_achse, width=2, tags="raster")
         c.tag_lower("raster")
 
     def _zeichne_blatt(self):
@@ -2905,8 +3285,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         v["zoom"] *= faktor
         v["ox"] = mx - x_mm_vor * v["zoom"]
         v["oy"] = my + y_mm_vor * v["zoom"]
-        self.redraw()
-        self._zeichne_raster()
+        self._ansicht_planen()
 
     def _zoom(self, faktor):
         v = self.view
@@ -2918,8 +3297,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         v["zoom"] *= faktor
         v["ox"] = mx - x_mm_vor * v["zoom"]
         v["oy"] = my + y_mm_vor * v["zoom"]
-        self.redraw()
-        self._zeichne_raster()
+        self._ansicht_neuzeichnen()
 
     def _reset_view(self):
         cw = self.canvas.winfo_width() or 1000
@@ -2989,8 +3367,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         v = self.view
         v["ox"] = ox + (event.x - x0)
         v["oy"] = oy + (event.y - y0)
-        self.redraw()
-        self._zeichne_raster()
+        self._ansicht_planen()
 
     @staticmethod
     def _vp_winkel_einrasten(a3, grenze=4.0):
@@ -3010,6 +3387,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         return alt != (yaw, pitch)
 
     def on_pan_end(self, event):
+        self._ansicht_sofort()
         self.pan_start = None
         self._vp_pan_start = None
         if getattr(self, "_vp_gedreht", False):
@@ -3305,7 +3683,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                     and any(el is x for x in self._snap_ausschluss)):
                 continue
             l = self.layers.get(el.layer)
-            if l and not l.sichtbar:
+            if (l and not l.sichtbar) or _etage_aus(self, el):
                 continue
             if isinstance(el, Kabel):
                 sammle(el.x, el.y, "endpunkt", 0)
@@ -3325,6 +3703,12 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                 sammle(el.x, el.y, "endpunkt", 0)
                 for ax, ay in (el.anschluss_oben(), el.anschluss_unten()):
                     sammle(ax, ay, "endpunkt", 0)
+                if el.darstellung == "kasten":
+                    for qx, qy in el.kasten_ecken():
+                        sammle(qx, qy, "endpunkt", 0)
+                    b2 = el.KASTEN_B / 2.0
+                    sammle(el.x - b2, el.y, "endpunkt", 0)
+                    sammle(el.x + b2, el.y, "endpunkt", 0)
                 continue
             if isinstance(el, ElektroMaske):
                 sammle(el.x, el.y, "endpunkt", 0)
@@ -3357,8 +3741,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                         ecken[(i + 1) % 4][0], ecken[(i + 1) % 4][1])
                 if isinstance(el, Viewport):
                     zentrum((x1 + x2) / 2, (y1 + y2) / 2)
-            elif isinstance(el, (Wand, Oeffnung)):
-                for pl, c in (el.prims(schraffur=False) if isinstance(el, Wand) else el.prims()):
+            elif isinstance(el, (Wand, Oeffnung, Kabelkanal, Treppe, Dach)):
+                for pl, c in (el.prims(schraffur=False) if isinstance(el, (Wand, Kabelkanal)) else el.prims()):
                     for (x, y) in pl:
                         ende(x, y)
                     pts = list(pl) + ([pl[0]] if c and len(pl) > 2 else [])
@@ -3422,6 +3806,16 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                     nx, ny = naechster_punkt_segment(mx, my, x1, y1, x2, y2)
                     sammle(nx, ny, "naechster", 5)
 
+        gl = getattr(self, "_griff_drag_el", None)
+        if isinstance(gl, Linie) and self._griff_drag_id in ("p1", "p2"):
+            # the line being dragged: ray from its fixed end through the mouse, so that
+            # intersections with other lines can be snapped (e.g. shorten to a crossing)
+            fx, fy = (gl.x2, gl.y2) if self._griff_drag_id == "p1" else (gl.x1, gl.y1)
+            dx, dy = mx - fx, my - fy
+            L = math.hypot(dx, dy)
+            if L > 1e-9:
+                ext = 3.0 * tol / L
+                segs.append((fx, fy, mx + dx * ext, my + dy * ext))
         if modi["schnittpunkt"].get():
             nah = [s for s in segs
                    if abstand_punkt_segment(mx, my, *s) <= tol][:60]
@@ -3456,7 +3850,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             return None
         tol = 12.0 / self._ctx_skala()
         liste = self._ctx_liste()
-        if self.aktuelle_polylinie and self.aktives_werkzeug.get() in ("polylinie", "spline", "wand", "raum"):
+        if self.aktuelle_polylinie and self.aktives_werkzeug.get() in ("polylinie", "spline", "wand", "raum", "decke", "dach", "kanal"):
             liste = list(liste) + [Polylinie(list(self.aktuelle_polylinie))]
         res = self._finde_snap_in_liste(liste, x, y, tol, ref)
         if res is None and self._ctx()[0] == "layout":
@@ -3602,14 +3996,57 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.canvas.delete("snapmarker")
         self._snap_punkt_aktuell = None
 
+    @staticmethod
+    def _cursor_prozent_lesen():
+        try:
+            return max(1, min(100, int(lade_konfiguration().get("cursorsize", 100))))
+        except (TypeError, ValueError):
+            return 100
+
+    def _cmd_cursorsize(self, arg):
+        """CURSORSIZE: size of the cross-hair in per cent of the drawing area (1-100,
+        100 = the lines run across the whole area). Remembered in the program settings."""
+        def setze(text):
+            t = text.strip().replace("%", "")
+            try:
+                n = int(round(float(t.replace(",", "."))))
+            except ValueError:
+                raise ValueError(tr("msg.cursorsize.fehler"))
+            if not 1 <= n <= 100:
+                raise ValueError(tr("msg.cursorsize.fehler"))
+            self.cursor_prozent = n
+            daten = lade_konfiguration()
+            daten["cursorsize"] = n
+            speichere_konfiguration(daten)
+            self.canvas.delete("fadenkreuz")
+            self.status.set(tr("msg.cursorsize.gesetzt", n=n))
+
+        if arg:
+            try:
+                setze(arg)
+            except Exception as ex:
+                messagebox.showerror("CURSORSIZE", str(ex), parent=self.root)
+        else:
+            self._cmd_pending = setze
+            txt = tr("msg.cursorsize.frage", n=self.cursor_prozent)
+            self.lbl_hinweis.config(text=txt)
+            self.status.set(txt)
+            self.entry_eingabe.focus_set()
+
     def _fadenkreuz(self, x_px, y_px):
         c = self.canvas
         c.delete("fadenkreuz")
         w = c.winfo_width() or 1200
         h = c.winfo_height() or 700
-        c.create_line(0, y_px, w, y_px, fill=FARBEN["cyan"], dash=(3, 5),
+        n = getattr(self, "cursor_prozent", 100)
+        if n >= 100:                                   # across the whole drawing area
+            x0, x1, y0, y1 = 0, w, 0, h
+        else:                                          # n % of the area, centred on the cursor
+            hx = hy = max(3.0, min(w, h) * n / 200.0)   # same length in both directions
+            x0, x1, y0, y1 = x_px - hx, x_px + hx, y_px - hy, y_px + hy
+        c.create_line(x0, y_px, x1, y_px, fill=FARBEN["cyan"], dash=(3, 5),
                       tags="fadenkreuz")
-        c.create_line(x_px, 0, x_px, h, fill=FARBEN["cyan"], dash=(3, 5),
+        c.create_line(x_px, y0, x_px, y1, fill=FARBEN["cyan"], dash=(3, 5),
                       tags="fadenkreuz")
 
     def on_move(self, event):
@@ -3703,9 +4140,259 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             f"({self._zahl(self.fang_mm, 5):g})   "
             f"Ortho: {'AN' if self.ortho.get() else 'AUS'}" + modus_info)
 
+    # ---- external references (XREF) -------------------------------------------
+    def _xref_basis(self):
+        """Folder that relative reference paths refer to: project folder or the folder of the
+        open single drawing (None while the drawing has not been saved)."""
+        if self.projekt is not None:
+            return self.projekt.ordner
+        return os.path.dirname(self._datei_pfad) if self._datei_pfad else None
+
+    def _xref_pfad_speichern(self, pfad):
+        """Path as it is stored: relative to the drawing / project if possible."""
+        basis = self._xref_basis()
+        pfad = os.path.abspath(pfad)
+        if basis:
+            try:
+                return os.path.relpath(pfad, basis)
+            except ValueError:                        # other drive (Windows)
+                pass
+        return pfad
+
+    def _xref_datei_laden(self, pfad):
+        """Reads a referenced file and returns READY-TO-DRAW 2D elements in the coordinates of
+        that file: hidden layers are left out, blocks and nested references are resolved,
+        colour and line weight of the layers are taken over (the layers of the file do not
+        exist here), walls / doors / windows / rooms / dimensions become plain geometry."""
+        ext = os.path.splitext(pfad)[1].lower()
+        core.XREF_BASIS_STACK.append(os.path.dirname(pfad))
+        try:
+            layers = {}
+            if ext == ".cadjson":
+                with open(pfad, "r", encoding="utf-8") as f:
+                    daten = json.load(f)
+                for ld in daten.get("layers", []):
+                    try:
+                        layers[ld["name"]] = Layer(ld["name"], ld.get("farbe", "#c29bff"),
+                                                   ld.get("staerke", 0.35), ld.get("sichtbar", True))
+                    except Exception:
+                        pass
+                elems = [e for e in (self._dict_zu_element(d) for d in daten.get("elemente", []))
+                         if e is not None]
+            elif ext in (".dxf", ".dwg"):
+                erg = cadimport.importiere_datei(pfad, layers)
+                elems = list(erg.elemente)
+            else:
+                raise ValueError(ext)
+            return self._xref_backen(elems, layers)
+        finally:
+            core.XREF_BASIS_STACK.pop()
+
+    def _xref_backen(self, elems, layers):
+        wand_verknuepfen(elems)                       # door gaps in the walls
+        out = []
+
+        def sichtbar(el):
+            l = layers.get(el.layer)
+            return l is None or l.sichtbar
+
+        def sammle(el, tiefe=0):
+            if not sichtbar(el):
+                return
+            if isinstance(el, (Koerper3D, Gruppe3D, Skizze3D, Bemassung3D, Text3D, Viewport,
+                               Bild, AttributDefinition, Verbindungspunkt)):
+                return
+            if isinstance(el, ZUSAMMENGESETZT):
+                if tiefe < 6:
+                    kinder = (el.aufgeloest(platzhalter=False)
+                              if isinstance(el, (ElektroMaske, Klemme, Kabel)) else el.aufgeloest())
+                    for k in kinder:
+                        sammle(k, tiefe + 1)
+                return
+            out.extend(self._xref_geometrie(el, layers))
+
+        for el in elems:
+            sammle(el)
+        return out
+
+    def _xref_geometrie(self, el, layers):
+        l = layers.get(el.layer)
+        farbe = el.farbe if (el.eig_farbe or l is None) else l.farbe
+        if getattr(el, "staerke", None) is not None:
+            st = el.staerke
+        else:
+            basis = l.staerke if l else 0.35
+            st = max(basis * 2, 0.7) if "breit" in (el.linientyp or "") else basis
+        kw = dict(layer=el.layer, farbe=farbe, eig_farbe=True, staerke=st,
+                  linientyp=el.linientyp)
+
+        def fest(k):
+            k.layer, k.farbe, k.eig_farbe, k.staerke = el.layer, farbe, True, st
+            return k
+
+        if type(el) in (Linie, Kreis, Bogen, Rechteck, Polylinie, Ellipse, Spline, Text,
+                        Schraffur):
+            return [fest(deepcopy(el))]
+        if isinstance(el, (Wand, Oeffnung, Kabelkanal, Treppe, Dach, Raum, Bemassung, Polylinie)):
+            res = []
+            for p in self._prims(el, 50.0):
+                if p[0] == "l" and len(p[1]) >= 2:
+                    res.append(Polylinie(list(p[1]), geschlossen=bool(p[2]), **kw))
+                elif p[0] == "f" and len(p[1]) >= 3:
+                    res.append(Schraffur(list(p[1]), muster="solid", **kw))
+                elif p[0] == "p":
+                    _, x, y, ang, L = p
+                    ux, uy = math.cos(ang), math.sin(ang)
+                    bx, by = x - ux * L, y - uy * L
+                    hw = L / 6.0
+                    res.append(Schraffur([(x, y), (bx - uy * hw, by + ux * hw),
+                                          (bx + uy * hw, by - ux * hw)], muster="solid", **kw))
+                elif p[0] == "t":
+                    res.append(Text(p[1], p[2], p[3], hoehe=p[4], winkel=p[5],
+                                    schriftart=p[6],
+                                    einfuegepunkt=p[7] if len(p) > 7 else None, **kw))
+            return res
+        return []
+
+    def _xref_vorschau(self, pt):
+        pfad = self._xref_neu_pfad
+        if not pfad:
+            return
+        ref = XrefElement(pt[0], pt[1], pfad, layer=self.aktiver_layer.get())
+        stil = {"farbe": FARBEN["gruen"], "w": 1, "dash": (5, 3)}
+        tf, sk = self._ctx_zu_px, self._ctx_skala()
+        for kind in ref.aufgeloest():
+            self._zeichne_element(kind, tags=("vorschau",), tf=tf, skala=sk, stil=stil)
+        px, py = self._ctx_zu_px(pt[0], pt[1])
+        self.canvas.create_oval(px - 5, py - 5, px + 5, py + 5, outline=FARBEN["orange"],
+                                width=2, tags="vorschau")
+
+    def xref_hinzufuegen(self, pfad=None):
+        """Attach a drawing as an external reference: choose the file, then click the insertion
+        point (like a block)."""
+        if self._ist_layout():
+            self.status.set(tr("msg.xref.layout"))
+            return
+        if not pfad:
+            pfad = filedialog.askopenfilename(
+                parent=self.root,
+                filetypes=[(tr("dlg.xref.dateityp"), "*.cadjson *.dxf *.dwg"),
+                           ("KatieCAD", "*.cadjson"), ("DXF / DWG", "*.dxf *.dwg"),
+                           (tr("txt.0198"), "*.*")])
+        if not pfad:
+            return
+        eigene = self._datei_pfad
+        if eigene and os.path.normcase(os.path.abspath(eigene)) == os.path.normcase(os.path.abspath(pfad)):
+            messagebox.showwarning("XREF", tr("msg.xref.selbst"), parent=self.root)
+            return
+        self._xref_neu_pfad = pfad
+        self._block_einfuege_name = "__xref__"
+        self._warte_auf_blockpunkt = True
+        self.letzter_punkt = None
+        self._update_eingabe_hinweis()
+        self.status.set(tr("msg.xref.einfuegepunkt", name=os.path.basename(pfad)))
+        self.entry_eingabe.focus_set()
+
+    def _xref_einfuegen_an(self, x, y):
+        pfad = self._xref_neu_pfad
+        self._block_einfuege_name = None
+        self._xref_neu_pfad = None
+        self._warte_auf_blockpunkt = False
+        if not pfad:
+            return
+        self._snapshot()
+        ref = XrefElement(x, y, self._xref_pfad_speichern(pfad), pfad_abs=os.path.abspath(pfad),
+                          layer=self.aktiver_layer.get(), farbe=self.zeichenfarbe,
+                          linientyp=self.linientyp.get(), eig_farbe=self.eigene_farbe.get(),
+                          staerke=self._staerke_neu())
+        ref._laden(erzwingen=True)
+        self._ziel_liste().append(ref)
+        self._einrasten([ref])
+        self.auswahl = [ref]
+        self._clear_temp()
+        self.redraw()
+        self._update_eingabe_hinweis()
+        if ref.fehler:
+            messagebox.showwarning("XREF", tr("msg.xref.lesefehler", pfad=pfad), parent=self.root)
+        self.status.set(tr("msg.xref.eingefuegt", name=ref.xname, n=len(ref.elemente)))
+
+    def xref_liste(self):
+        return [e for e in self.elemente if isinstance(e, XrefElement)]
+
+    def xref_verwalten(self):
+        """XREF: window with all references of this drawing."""
+        if self._ist_layout():
+            self.status.set(tr("msg.xref.layout"))
+            return
+        d = self._xref_dlg
+        try:
+            if d is not None and d.winfo_exists():
+                d.lift()
+                d.aktualisieren()
+                return
+        except Exception:
+            pass
+        self._xref_dlg = XrefDialog(self.root, self)
+
+    def _xref_dialog_aktualisieren(self):
+        d = getattr(self, "_xref_dlg", None)
+        if d is None:
+            return
+        try:
+            if d.winfo_exists():
+                d.aktualisieren()
+            else:
+                self._xref_dlg = None
+        except Exception:
+            self._xref_dlg = None
+
+    def xref_umschalten(self, refs, an=None):
+        refs = [r for r in refs if r in self.elemente]
+        if not refs:
+            return
+        self._snapshot()
+        for r in refs:
+            r.sichtbar = (not r.sichtbar) if an is None else bool(an)
+            r._cache = None
+        self.auswahl = [e for e in self.auswahl if e not in refs or e.sichtbar]
+        self.redraw()
+
+    def xref_entfernen(self, refs):
+        refs = [r for r in refs if r in self.elemente]
+        if not refs:
+            return
+        self._snapshot()
+        for r in refs:
+            self.elemente.remove(r)
+        self.auswahl = [e for e in self.auswahl if e not in refs]
+        self.redraw()
+        self.status.set(tr("msg.xref.entfernt", n=len(refs)))
+
+    def xref_neu_laden(self, refs=None):
+        refs = refs if refs is not None else self.xref_liste()
+        for r in refs:
+            r.neu_laden()
+        self.redraw()
+
+    def xref_pfad_aendern(self, ref):
+        pfad = filedialog.askopenfilename(
+            parent=self.root,
+            filetypes=[(tr("dlg.xref.dateityp"), "*.cadjson *.dxf *.dwg"), (tr("txt.0198"), "*.*")])
+        if not pfad or ref not in self.elemente:
+            return
+        self._snapshot()
+        ref.pfad = self._xref_pfad_speichern(pfad)
+        ref.pfad_abs = os.path.abspath(pfad)
+        ref.xname = os.path.splitext(os.path.basename(pfad))[0]
+        ref.neu_laden()
+        self.redraw()
+
     def _block_vorschau(self, pt):
         self._clear_temp()
         if not self._block_einfuege_name:
+            return
+        if self._block_einfuege_name == "__xref__":
+            self._xref_vorschau(pt)
             return
         d = self.block_bibliothek.get(self._block_einfuege_name)
         if d is None:
@@ -3789,7 +4476,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         liste = self._aktuelle_elemente_liste()
         for el in reversed(liste):
             l = self.layers.get(el.layer)
-            if l and not l.sichtbar:
+            if (l and not l.sichtbar) or _etage_aus(self, el):
                 continue
             if self._punkt_auf_element(el, x_mm, y_mm, toleranz_mm):
                 return el
@@ -3821,9 +4508,11 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             return el.trifft(x_mm, y_mm, tol)
         if isinstance(el, Raum):
             return el.trifft(x_mm, y_mm, tol, self.dezimalkomma.get())   # only the label, the frame is invisible
-        if isinstance(el, Wand) and el.punkt_im_koerper(x_mm, y_mm, tol):
-            return True                          # the whole wall body counts, not only the faces
+        if isinstance(el, (Wand, Kabelkanal)) and el.punkt_im_koerper(x_mm, y_mm, tol):
+            return True                          # the whole wall / duct body counts, not only the faces
         if isinstance(el, Oeffnung) and el.trifft(x_mm, y_mm, tol):
+            return True
+        if isinstance(el, Treppe) and el.punkt_im_koerper(x_mm, y_mm, tol):
             return True
         if isinstance(el, Text):
             return el.punkt_im_rahmen(x_mm, y_mm, tol)
@@ -3882,8 +4571,9 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
     def alle_markieren(self):
         liste = self._aktuelle_elemente_liste()
         self.auswahl = [el for el in liste
-                        if self.layers.get(el.layer) is None or
-                        self.layers.get(el.layer).sichtbar]
+                        if (self.layers.get(el.layer) is None or
+                            self.layers.get(el.layer).sichtbar)
+                        and not _etage_aus(self, el)]
         self.redraw()
         self.status.set((tr("txt.0021", p0=len(self.auswahl))))
 
@@ -3919,7 +4609,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         liste = self._aktuelle_elemente_liste()
         for el in liste:
             l = self.layers.get(el.layer)
-            if l and not l.sichtbar:
+            if (l and not l.sichtbar) or _etage_aus(self, el):
                 continue
             if getattr(el, "NUR_KLICK", False):
                 continue                 # Coordinate field: click only
@@ -4068,7 +4758,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             self._leitung_klick(x, y)
             return
         if werkzeug != "auswahl":
-            if werkzeug == "wandverb" or (werkzeug == "bemassung" and not self._pts
+            if werkzeug in ("wandverb", "kanalverb") or (werkzeug == "bemassung" and not self._pts
                                           and self.bem_art.get() in ("radius", "durchmesser")):
                 pt = self._px_zu_ctx(event.x, event.y)
             else:
@@ -4138,16 +4828,20 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                 self.redraw()
         elif werkzeug == "ellipse":
             self._ellipse_klick(pt)
-        elif werkzeug in ("tuer", "fenster"):
+        elif werkzeug in ("tuer", "fenster", "durchbruch"):
             self._wand_oeffnung_klick(pt, werkzeug)
+        elif werkzeug == "treppe":
+            self._treppe_klick(pt)
         elif werkzeug == "wandverb":
             self._wand_verbinden_klick(pt)
-        elif werkzeug in ("polylinie", "spline", "wand", "raum"):
+        elif werkzeug == "kanalverb":
+            self._kanal_verb_klick(pt)
+        elif werkzeug in ("polylinie", "spline", "wand", "raum", "decke", "dach", "kanal"):
             if lp is None or not self.aktuelle_polylinie:
                 self.aktuelle_polylinie = [pt]
             else:
                 p0 = self.aktuelle_polylinie[0]
-                schluss_tol = 12.0 / self.view["zoom"] if werkzeug == "raum" else 1e-9
+                schluss_tol = 12.0 / self.view["zoom"] if werkzeug in ("raum", "decke", "dach") else 1e-9
                 if (len(self.aktuelle_polylinie) >= 3
                         and math.hypot(pt[0] - p0[0], pt[1] - p0[1]) < schluss_tol):
                     self._polylinie_abschliessen(geschlossen=True)
@@ -4223,7 +4917,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def _element_sichtbar(self, el):
         l = self.layers.get(el.layer)
-        return (l is None) or l.sichtbar
+        return ((l is None) or l.sichtbar) and not _etage_aus(self, el)
 
     def _element_auf_punkt_snap(self, x_mm, y_mm, tol_mm):
         liste = self._aktuelle_elemente_liste()
@@ -4283,8 +4977,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                    (el.x2, el.y2), (el.x1, el.y2)]
             for i in range(4):
                 segs.append((pts[i], pts[(i + 1) % 4]))
-        elif isinstance(el, (Wand, Oeffnung)):
-            for pl, c in (el.prims(schraffur=False) if isinstance(el, Wand) else el.prims()):
+        elif isinstance(el, (Wand, Oeffnung, Kabelkanal, Treppe, Dach)):
+            for pl, c in (el.prims(schraffur=False) if isinstance(el, (Wand, Kabelkanal)) else el.prims()):
                 pts = list(pl) + ([pl[0]] if c and len(pl) > 2 else [])
                 for i in range(len(pts) - 1):
                     segs.append((pts[i], pts[i + 1]))
@@ -4686,6 +5380,18 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         if isinstance(el, AttributDefinition):
             self._attdef_bearbeiten(el)
             return
+        if isinstance(el, Kabelkanal):
+            self._kanal_bearbeiten(el)
+            return
+        if isinstance(el, Dach):
+            self._dach_bearbeiten(el)
+            return
+        if isinstance(el, Decke):
+            self._decke_bearbeiten(el)
+            return
+        if isinstance(el, Treppe):
+            self._treppe_bearbeiten(el)
+            return
         if isinstance(el, Wand):
             self._wand_bearbeiten(el)
             return
@@ -4856,11 +5562,170 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.canvas.delete("auswahlvorschau")
         self.redraw()
 
+    # ---- cable ducts ----------------------------------------------------
+    _kanal_breite = 60.0
+    _kanal_hoehe = 40.0
+    _kanal_ausrichtung = "mitte"
+    _kanal_schraffur = ""
+    _kanal_schraffur_abstand = 20.0
+    _kanal_verb_erste = None
+
+    def _kanal_layer_sicherstellen(self):
+        """Own layer "CD" for cable ducts (red, created on first use)."""
+        if KANAL_LAYER not in self.layers:
+            self.layers[KANAL_LAYER] = Layer(KANAL_LAYER, KANAL_LAYER_FARBE[0], KANAL_LAYER_FARBE[1])
+            try:
+                self.layer_cb.config(values=list(self.layers.keys()))
+            except Exception:
+                pass
+        return KANAL_LAYER
+
+    def _kanal_layer_daten(self):
+        daten = self._layer_daten()
+        self._kanal_layer_sicherstellen()
+        daten["layer"] = KANAL_LAYER
+        daten["eig_farbe"] = False
+        daten["farbe"] = self.layers[KANAL_LAYER].farbe
+        daten["staerke"] = None
+        daten["linientyp"] = "Volllinie (schmal)"
+        return daten
+
+    def _kanal_werkzeug_start(self):
+        """Cable duct tool selected: ask width (3D: and height), create the layer."""
+        self._kanal_layer_sicherstellen()
+        mit_hoehe = self.ansicht3d_aktiv() and not self._ist_layout()
+        dlg = KanalDialog(self.root, self._kanal_breite, self._kanal_hoehe, mit_hoehe=mit_hoehe,
+                          ausrichtung=self._kanal_ausrichtung, schraffur=self._kanal_schraffur,
+                          schraffur_abstand=self._kanal_schraffur_abstand)
+        if dlg.result is None:
+            self.aktives_werkzeug.set("auswahl")
+            self._werkzeug_toolbar()
+            return
+        self._kanal_breite = dlg.result["breite"]
+        self._kanal_ausrichtung = dlg.result["ausrichtung"]
+        self._kanal_schraffur = dlg.result["schraffur"]
+        self._kanal_schraffur_abstand = dlg.result["schraffur_abstand"]
+        if mit_hoehe:
+            self._kanal_hoehe = dlg.result["hoehe"]
+        w = self._ansicht3d
+        if w is not None and mit_hoehe:
+            w.zustand["kanal"] = (self._kanal_breite, self._kanal_hoehe)
+            w.zustand["kanal_ausr"] = self._kanal_ausrichtung
+        self.status.set(tr("msg.kanal.klick"))
+
+    def _kanal_stuecke(self, punkte, geschlossen=False):
+        """Straight duct pieces, one per segment of the clicked points."""
+        return [Kabelkanal([a, b], breite=self._kanal_breite, hoehe=self._kanal_hoehe,
+                           schraffur=self._kanal_schraffur,
+                           schraffur_abstand=self._kanal_schraffur_abstand,
+                           **self._kanal_layer_daten())
+                for a, b in kanal_kette(
+                    kanal_versatz(punkte, self._kanal_ausrichtung, self._kanal_breite, geschlossen),
+                    self._kanal_breite, geschlossen)]
+
+    def _kanal_unter_punkt(self, pt, ausser=None):
+        tol = 8 / self.view["zoom"]
+        for el in reversed(self._ctx_liste()):
+            if isinstance(el, Kabelkanal) and el.art == "gerade" and el is not ausser:
+                l = self.layers.get(el.layer)
+                if l and not l.sichtbar:
+                    continue
+                if el.punkt_im_koerper(pt[0], pt[1], tol):
+                    return el
+        return None
+
+    def _kanal_verb_klick(self, pt):
+        """Connect tool: click duct 1, then duct 2 - the matching fitting is created."""
+        erste = self._kanal_verb_erste
+        if erste is not None and erste not in self._ctx_liste():
+            erste = self._kanal_verb_erste = None
+        k = self._kanal_unter_punkt(pt, ausser=erste)
+        if k is None:
+            self.status.set(tr("msg.kanal.keiner" if erste is None else "msg.kanal.verb_andere"))
+            return
+        if erste is None:
+            self._kanal_verb_erste = k
+            self.auswahl = [k]
+            self.redraw()
+            self.status.set(tr("msg.kanal.verb_zweite"))
+            return
+        r = kanal_formstueck((erste.punkte[0], erste.punkte[1], erste.breite),
+                             (k.punkte[0], k.punkte[1], k.breite))
+        self._kanal_verb_erste = None
+        if r is None:
+            self.auswahl = []
+            self.redraw()
+            self.status.set(tr("msg.kanal.kein_formstueck"))
+            return
+        self._snapshot()
+        neu = Kabelkanal(r["punkte"], art=r["art"], breite=r["breite"],
+                         hoehe=max(erste.hoehe, k.hoehe), schraffur=erste.schraffur,
+                         schraffur_abstand=erste.schraffur_abstand, **self._kanal_layer_daten())
+        self._ziel_liste().append(neu)
+        self.auswahl = [neu]
+        self.redraw()
+        self.status.set(tr("msg.kanal.formstueck_" + r["art"]))
+
+    def _kanal_bearbeiten(self, el):
+        gerade = el.art == "gerade"
+        dlg = KanalDialog(self.root, el.breite, el.hoehe, mit_hoehe=True,
+                          laenge=el.laenge() if gerade else None, titel=tr("dlg.kanal.titel"),
+                          schraffur=el.schraffur, schraffur_abstand=el.schraffur_abstand,
+                          nur_schraffur=not gerade)
+        if dlg.result is None:
+            return
+        self._snapshot()
+        if gerade:
+            el.breite, el.hoehe = dlg.result["breite"], dlg.result["hoehe"]
+        el.schraffur = dlg.result["schraffur"]
+        el.schraffur_abstand = dlg.result["schraffur_abstand"]
+        self.redraw()
+
     # ---- building walls -------------------------------------------------
     _wand_dicke = 240.0
     _wand_ausrichtung = "mitte"
     _wand_schraffur = ""
     _wand_schraffur_abstand = 180.0
+    _wand_hoehe = 2500.0
+    _etage = 0                          # storey of the building tools (0 = ground floor)
+
+    # ---- view: show one storey only -------------------------------------
+    _etage_filter = None                # None = all storeys, else the storey shown
+
+    def _etage_ausgeblendet(self, el):
+        """True for building parts of another storey while a single storey is shown."""
+        return _etage_aus(self, el)
+
+    def _etagen_vorhanden(self):
+        return sorted({el.etage for el in self._ctx_liste()
+                       if isinstance(el, (Wand, Oeffnung, Decke, Treppe))})
+
+    def etage_dialog(self):
+        """View > Storey...: window to choose "All" or one of the existing storeys."""
+        dlg = EtageAnsichtDialog(self.root, self._etagen_vorhanden(), self._etage_filter)
+        if dlg.result is not None:
+            self.etage_ansicht_setzen(None if dlg.result == "gesamt" else dlg.result)
+
+    def etage_ansicht_setzen(self, n):
+        """View > Storey: None = all, else only this storey is shown (and drawn on)."""
+        self._etage_filter = n
+        if n is not None:
+            self._etage = n
+        self.auswahl = [e for e in self.auswahl if not self._etage_ausgeblendet(e)]
+        self.redraw()
+        self.status.set(tr("msg.etage.alle") if n is None else tr("msg.etage.nur", n=n))
+
+    def _etage_pruefen(self, n):
+        """Storey n exists when there is a ceiling over storey n-1 (0 always). Else a message."""
+        if etage_basis(self._ctx_liste(), n) is not None:
+            return True
+        msg = tr("msg.etage.fehlt", n=n, m=n - 1)
+        self.status.set(msg)
+        try:
+            messagebox.showinfo(tr("dlg.etage").rstrip(":"), msg, parent=self.root)
+        except Exception:
+            pass
+        return False
     _wand_verb_erste = None
 
     def _wand_layer_sicherstellen(self):
@@ -4903,6 +5768,213 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         daten["linientyp"] = "Volllinie (schmal)"
         return daten
 
+    # ---- floor / ceiling -------------------------------------------------
+    _decke_art = "decke"
+    _decke_dicke = DECKE_VORGABE["decke"][0]
+    _decke_hoehe = DECKE_VORGABE["decke"][1]
+
+    def _decke_layer_daten(self):
+        daten = self._layer_daten()
+        if DECKE_LAYER not in self.layers:
+            self.layers[DECKE_LAYER] = Layer(DECKE_LAYER, DECKE_LAYER_FARBE[0], DECKE_LAYER_FARBE[1])
+            try:
+                self.layer_cb.config(values=list(self.layers.keys()))
+            except Exception:
+                pass
+        daten["layer"] = DECKE_LAYER
+        daten["eig_farbe"] = False
+        daten["farbe"] = self.layers[DECKE_LAYER].farbe
+        daten["staerke"] = None
+        daten["linientyp"] = "Strichlinie (verdeckt)"
+        return daten
+
+    def _decke_werkzeug_start(self):
+        """Floor / ceiling tool: ask kind, thickness and height, then click the corner points."""
+        dlg = DeckeDialog(self.root, self._decke_art, self._decke_dicke, self._decke_hoehe,
+                          etage=self._etage)
+        if dlg.result is None or not self._etage_pruefen(dlg.result["etage"]):
+            self.aktives_werkzeug.set("auswahl")
+            self._werkzeug_toolbar()
+            return
+        self._etage = dlg.result["etage"]
+        self._decke_art = dlg.result["art"]
+        self._decke_dicke = dlg.result["dicke"]
+        self._decke_hoehe = dlg.result["hoehe"]
+        self._decke_layer_daten()
+        self.status.set(tr("msg.decke.klick"))
+
+    def _decke_neu(self, punkte):
+        self._snapshot()
+        d = Decke(punkte, art=self._decke_art, dicke=self._decke_dicke, hoehe=self._decke_hoehe,
+                  etage=self._etage, **self._decke_layer_daten())
+        self._ziel_liste().append(d)
+        self.auswahl = [d]
+        self.redraw()
+        self.status.set(tr("msg.decke.fertig", art=tr("dlg.decke.art." + d.art)))
+
+    def _decke_bearbeiten(self, el):
+        dlg = DeckeDialog(self.root, el.art, el.dicke, el.hoehe, neu=False, etage=el.etage)
+        if dlg.result is None or not self._etage_pruefen(dlg.result["etage"]):
+            return
+        self._snapshot()
+        for k, v in dlg.result.items():
+            setattr(el, k, v)
+        self.redraw()
+
+    # ---- roofs -------------------------------------------------------------
+    _dach_daten = None
+    _dach_traufe_manuell = False
+
+    def _dach_vorgabe(self):
+        if self._dach_daten is None:
+            self._dach_daten = {"neigung": DACH_VORGABE["neigung"], "spitz": DACH_VORGABE["spitz"],
+                                "firsthoehe": DACH_VORGABE["firsthoehe"], "traufe": DACH_VORGABE["traufe"],
+                                "giebel": [], "etage": self._etage}
+        return self._dach_daten
+
+    def _dach_layer_daten(self):
+        daten = self._layer_daten()
+        if DACH_LAYER not in self.layers:
+            self.layers[DACH_LAYER] = Layer(DACH_LAYER, DACH_LAYER_FARBE[0], DACH_LAYER_FARBE[1])
+            try:
+                self.layer_cb.config(values=list(self.layers.keys()))
+            except Exception:
+                pass
+        daten["layer"] = DACH_LAYER
+        daten["eig_farbe"] = False
+        daten["farbe"] = self.layers[DACH_LAYER].farbe
+        daten["staerke"] = None
+        daten["linientyp"] = "Volllinie (schmal)"
+        return daten
+
+    def _dach_traufe_vorschlag(self, etage, vorgabe):
+        """Eaves height: top of the highest ceiling of the storey, else the preset."""
+        hs = [e.hoehe + e.dicke for e in self._ctx_liste()
+              if isinstance(e, Decke) and e.art == "decke" and e.etage == etage]
+        return max(hs) if hs else vorgabe
+
+    def _dach_werkzeug_start(self):
+        """Roof tool: ask slope, roof height / peak, eaves, gable ends, then click the outline."""
+        d = dict(self._dach_vorgabe())
+        d["etage"] = self._etage
+        if not self._dach_traufe_manuell:
+            d["traufe"] = self._dach_traufe_vorschlag(self._etage, d["traufe"])
+        dlg = DachDialog(self.root, d)
+        if dlg.result is None or not self._etage_pruefen(dlg.result["etage"]):
+            self.aktives_werkzeug.set("auswahl")
+            self._werkzeug_toolbar()
+            return
+        self._dach_traufe_manuell = abs(dlg.result["traufe"] - d["traufe"]) > 1e-6
+        self._etage = dlg.result["etage"]
+        self._dach_daten = dict(dlg.result)
+        self._dach_layer_daten()
+        self.status.set(tr("msg.dach.klick"))
+
+    def _dach_neu(self, punkte):
+        self._snapshot()
+        d = Dach(punkte, **self._dach_vorgabe(), **self._dach_layer_daten())
+        d.etage = self._etage
+        self._ziel_liste().append(d)
+        self.auswahl = [d]
+        self.redraw()
+        self.status.set(tr("msg.dach.fertig", h=f"{d.firsthoehe_berechnet():.0f}"))
+
+    def _dach_bearbeiten(self, el):
+        d = {k: getattr(el, k) for k in ("neigung", "spitz", "firsthoehe", "traufe", "giebel", "etage")}
+        dlg = DachDialog(self.root, d, neu=False, kanten=len(el.punkte))
+        if dlg.result is None or not self._etage_pruefen(dlg.result["etage"]):
+            return
+        self._snapshot()
+        for k, v in dlg.result.items():
+            setattr(el, k, v)
+        self.redraw()
+        self.status.set(tr("msg.dach.fertig", h=f"{el.firsthoehe_berechnet():.0f}"))
+
+    # ---- stairs ------------------------------------------------------------
+    _treppe_daten = None
+
+    def _treppe_vorgabe(self):
+        if self._treppe_daten is None:
+            self._treppe_daten = {"art": "gerade", "breite": 1000.0, "hoehe": 2700.0, "steigungen": 0,
+                                  "auftritt": 280.0, "dicke": 40.0, "bauweise": "massiv",
+                                  "richtung": "links", "auge": 100.0, "r_innen": 100.0,
+                                  "drehwinkel": 270.0, "etage": self._etage, "gelaender": "beidseitig",
+                                  "gelaender_hoehe": 900.0, "wangen": False, "bruchlinie": True,
+                                  "durchbruch": True}
+        return self._treppe_daten
+
+    def _treppe_layer_daten(self):
+        daten = self._layer_daten()
+        if TREPPE_LAYER not in self.layers:
+            self.layers[TREPPE_LAYER] = Layer(TREPPE_LAYER, TREPPE_LAYER_FARBE[0], TREPPE_LAYER_FARBE[1])
+            try:
+                self.layer_cb.config(values=list(self.layers.keys()))
+            except Exception:
+                pass
+        daten["layer"] = TREPPE_LAYER
+        daten["eig_farbe"] = False
+        daten["farbe"] = self.layers[TREPPE_LAYER].farbe
+        daten["staerke"] = None
+        daten["linientyp"] = "Volllinie (schmal)"
+        return daten
+
+    def _treppe_werkzeug_start(self):
+        """Stair tool: ask the properties, then click the entry point and the running direction."""
+        d = dict(self._treppe_vorgabe())
+        d["etage"] = self._etage
+        liste = self._ctx_liste()
+        b0, b1 = etage_basis(liste, self._etage), etage_basis(liste, self._etage + 1)
+        if b0 is not None and b1 is not None and b1 > b0 and not self._treppe_hoehe_manuell:
+            d["hoehe"] = b1 - b0                      # floor to floor: up to the next storey
+        dlg = TreppeDialog(self.root, d)
+        if dlg.result is None or not self._etage_pruefen(dlg.result["etage"]):
+            self.aktives_werkzeug.set("auswahl")
+            self._werkzeug_toolbar()
+            return
+        self._treppe_hoehe_manuell = abs(dlg.result["hoehe"] - d["hoehe"]) > 1e-6
+        self._etage = dlg.result["etage"]
+        self._treppe_daten = dict(dlg.result)
+        self._treppe_layer_daten()
+        self.letzter_punkt = None
+        self.status.set(tr("msg.treppe.start"))
+
+    _treppe_hoehe_manuell = False
+
+    def _treppe_klick(self, pt):
+        """1st click: entry point (middle of the first step), 2nd click: running direction."""
+        lp = self.letzter_punkt
+        if lp is None:
+            self.letzter_punkt = pt
+            self.status.set(tr("msg.treppe.richtung"))
+            return
+        if math.hypot(pt[0] - lp[0], pt[1] - lp[1]) < 1e-6:
+            return
+        winkel = math.degrees(math.atan2(pt[1] - lp[1], pt[0] - lp[0])) % 360.0
+        self._snapshot()
+        t = Treppe(lp[0], lp[1], winkel, **self._treppe_vorgabe(), **self._treppe_layer_daten())
+        t.etage = self._etage
+        self._ziel_liste().append(t)
+        self.auswahl = [t]
+        self.letzter_punkt = None
+        self.redraw()
+        self.status.set(tr("msg.treppe.fertig", n=t.anzahl(), h=f"{t.steigung():.0f}",
+                           a=f"{t.auftritt:.0f}", s=f"{t.schrittmass():.0f}"))
+
+    def _treppe_bearbeiten(self, el):
+        d = {k: getattr(el, k) for k in ("art", "breite", "hoehe", "steigungen", "auftritt", "dicke",
+                                         "bauweise", "richtung", "auge", "r_innen", "drehwinkel", "etage",
+                                         "gelaender", "gelaender_hoehe", "wangen", "bruchlinie",
+                                         "durchbruch")}
+        dlg = TreppeDialog(self.root, d, neu=False)
+        if dlg.result is None or not self._etage_pruefen(dlg.result["etage"]):
+            return
+        self._snapshot()
+        for k, v in dlg.result.items():
+            setattr(el, k, v)
+        self.redraw()
+        self.status.set(tr("msg.treppe.fertig", n=el.anzahl(), h=f"{el.steigung():.0f}",
+                           a=f"{el.auftritt:.0f}", s=f"{el.schrittmass():.0f}"))
+
     def _raum_neu(self, punkte):
         """Room frame from the clicked corners, then ask number and name."""
         self._snapshot()
@@ -4927,15 +5999,18 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._wand_layer_sicherstellen()
         dlg = WandDialog(self.root, self._wand_dicke, self._wand_ausrichtung,
                          schraffur=self._wand_schraffur,
-                         schraffur_abstand=self._wand_schraffur_abstand)
-        if dlg.result is None:
+                         schraffur_abstand=self._wand_schraffur_abstand,
+                         hoehe=self._wand_hoehe, etage=self._etage)
+        if dlg.result is None or not self._etage_pruefen(dlg.result["etage"]):
             self.aktives_werkzeug.set("auswahl")
             self._werkzeug_toolbar()
             return
+        self._etage = dlg.result["etage"]
         self._wand_dicke = dlg.result["dicke"]
         self._wand_ausrichtung = dlg.result["ausrichtung"]
         self._wand_schraffur = dlg.result["schraffur"]
         self._wand_schraffur_abstand = dlg.result["schraffur_abstand"]
+        self._wand_hoehe = dlg.result["hoehe"]
         self.status.set(tr("msg.wand.klick"))
 
     def _wand_unter_punkt(self, pt, ausser=None):
@@ -4945,31 +6020,34 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         for el in self._ctx_liste():
             if isinstance(el, Wand) and el is not ausser:
                 l = self.layers.get(el.layer)
-                if l and not l.sichtbar:
+                if (l and not l.sichtbar) or _etage_aus(self, el):
                     continue
                 if el.punkt_im_koerper(pt[0], pt[1], tol):
                     r = el.naechstes_segment(pt[0], pt[1])
                     d = r[0] if r else 0.0
-                    if beste is None or d < beste[0]:
-                        beste = (d, el)
+                    key = (el.etage != self._etage, d)          # the current storey first
+                    if beste is None or key < beste[0]:
+                        beste = (key, el)
         return beste[1] if beste else None
 
     def _oeffnung_vorgabe_dialog(self, art):
         """Door / window tool selected: ask the properties BEFORE placing (model, size, hinge ...)."""
         vg = self.__dict__.setdefault("_oeffnung_vorgaben", {})
-        probe = Oeffnung(art, 0, 0, 0, **vg.get(art, {}))
+        probe = Oeffnung(art, 0, 0, 0, etage=self._etage, **vg.get(art, {}))
         dlg = OeffnungDialog(self.root, probe, vorgabe=True)
-        if dlg.result is None:
+        if dlg.result is None or not self._etage_pruefen(dlg.result["etage"]):
             self.aktives_werkzeug.set("auswahl")
             self._werkzeug_toolbar()
             return
+        self._etage = dlg.result.pop("etage")
         vg[art] = dict(dlg.result)
         self.status.set(tr("msg.wand." + art))
 
-    def _wand_oeffnung_klick(self, pt, art):
+    def _wand_oeffnung_klick(self, pt, art, wand=None):
         """Door / window tool: click on a wall puts the object there (it is a normal object
-        afterwards: move, copy, mirror, delete, double click = its attributes)."""
-        wand = self._wand_unter_punkt(pt)
+        afterwards: move, copy, mirror, delete, double click = its attributes). `wand`: the
+        wall is already known (3D view)."""
+        wand = wand or self._wand_unter_punkt(pt)
         if wand is None:
             self.status.set(tr("msg.wand.keine"))
             return
@@ -4982,17 +6060,22 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._snapshot()
         daten = self._wand_layer_daten()
         vorgabe = dict(self.__dict__.get("_oeffnung_vorgaben", {}).get(art, {}))
+        vorgabe.pop("etage", None)
         self._ziel_liste().append(Oeffnung(art, px, py, winkel, dicke=wand.dicke,
-                                           ausrichtung=wand.ausrichtung, **vorgabe, **daten))
+                                           ausrichtung=wand.ausrichtung, etage=wand.etage,
+                                           **vorgabe, **daten))
         self.redraw()
         self.status.set(tr("msg.wand.eingesetzt", art=tr("dlg.wand.art." + art)))
 
     def _wand_bearbeiten(self, el):
         dlg = WandDialog(self.root, el.dicke, el.ausrichtung, laenge=el.laenge(),
-                         schraffur=el.schraffur, schraffur_abstand=el.schraffur_abstand)
-        if dlg.result is None:
+                         schraffur=el.schraffur, schraffur_abstand=el.schraffur_abstand,
+                         hoehe=el.hoehe, etage=el.etage)
+        if dlg.result is None or not self._etage_pruefen(dlg.result["etage"]):
             return
         self._snapshot()
+        el.etage = dlg.result["etage"]
+        el.hoehe = dlg.result["hoehe"]
         el.dicke = dlg.result["dicke"]
         el.ausrichtung = dlg.result["ausrichtung"]
         el.schraffur = dlg.result["schraffur"]
@@ -5107,6 +6190,26 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.redraw()
 
     def _polylinie_abschliessen(self, geschlossen=False):
+        if self.aktives_werkzeug.get() == "decke":           # floor / ceiling: closed polygon
+            punkte = list(self.aktuelle_polylinie)
+            self.aktuelle_polylinie = []
+            self.letzter_punkt = None
+            if len(punkte) >= 3:
+                self._decke_neu(punkte)
+            else:
+                self.status.set(tr("msg.raum.zu_wenig"))
+                self.redraw()
+            return
+        if self.aktives_werkzeug.get() == "dach":            # roof: closed polygon
+            punkte = list(self.aktuelle_polylinie)
+            self.aktuelle_polylinie = []
+            self.letzter_punkt = None
+            if len(punkte) >= 3:
+                self._dach_neu(punkte)
+            else:
+                self.status.set(tr("msg.raum.zu_wenig"))
+                self.redraw()
+            return
         if self.aktives_werkzeug.get() == "raum":            # room: closed polygon of >= 3 corners
             punkte = list(self.aktuelle_polylinie)
             self.aktuelle_polylinie = []
@@ -5119,12 +6222,14 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             return
         if len(self.aktuelle_polylinie) >= 2:
             self._snapshot()
-            if self.aktives_werkzeug.get() == "wand":
+            if self.aktives_werkzeug.get() == "kanal":
+                self._ziel_liste().extend(self._kanal_stuecke(self.aktuelle_polylinie, geschlossen))
+            elif self.aktives_werkzeug.get() == "wand":
                 self._ziel_liste().append(Wand(
                     self.aktuelle_polylinie, geschlossen=geschlossen,
                     dicke=self._wand_dicke, ausrichtung=self._wand_ausrichtung,
                     schraffur=self._wand_schraffur, schraffur_abstand=self._wand_schraffur_abstand,
-                    **self._wand_layer_daten()))
+                    hoehe=self._wand_hoehe, etage=self._etage, **self._wand_layer_daten()))
             elif self.aktives_werkzeug.get() == "spline":
                 self._ziel_liste().append(Spline(self.aktuelle_polylinie,
                                                  geschlossen=geschlossen,
@@ -5147,8 +6252,18 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             ids = {id(e) for e in entfernt}
             self.auswahl = [e for e in self.auswahl if id(e) not in ids]
 
-    def redraw(self):
+    def redraw(self, nur_ansicht=False):
+        """Redraws the canvas. nur_ansicht=True is used for zoom/pan: the drawing itself did not
+        change, so the model recalculations (walls, cables, cross references, devices, title
+        blocks) are skipped - they only depend on the elements, never on the view."""
+        _t0 = time.perf_counter()
         c = self.canvas
+        if nur_ansicht and self._modell_stand != self._modell_stand_jetzt():
+            nur_ansicht = False                # something changed meanwhile: recalculate as usual
+        try:
+            self._layer_anzeige_nachziehen()          # layer list follows the selection
+        except (AttributeError, tk.TclError):
+            pass
         self._vp_fang_cache = None            # snap points of the 3D model are recomputed
         if self._ansicht3d is not None:
             try:
@@ -5156,28 +6271,32 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             except Exception:
                 pass
         self._bild_live = []                # keeps the PhotoImages of this frame
-        try:
-            wand_verknuepfen(self.elemente)
-        except Exception as ex:
-            print(f"[KatieCAD] Waende: {ex}")
-        try:
-            self._leitungen_automatisch()
-            if not self._ist_layout():
-                kabel_kreuzungen(self.elemente)
-        except Exception as ex:
-            print(f"[KatieCAD] Leitungen: {ex}")
-        try:
-            self._querverweise_aktualisieren()
-        except Exception as ex:
-            print(f"[KatieCAD] Querverweise: {ex}")
-        try:
-            self._geraete_aktualisieren()
-        except Exception as ex:
-            print(f"[KatieCAD] Geraete: {ex}")
-        try:
-            self._titelfelder_aktualisieren()
-        except Exception as ex:
-            print(f"[KatieCAD] Schriftkopf: {ex}")
+        if not nur_ansicht:
+            try:
+                wand_verknuepfen(self.elemente)
+            except Exception as ex:
+                print(f"[KatieCAD] Waende: {ex}")
+            try:
+                self._leitungen_automatisch()
+                if not self._ist_layout():
+                    kabel_kreuzungen(self.elemente)
+            except Exception as ex:
+                print(f"[KatieCAD] Leitungen: {ex}")
+            try:
+                self._querverweise_aktualisieren()
+            except Exception as ex:
+                print(f"[KatieCAD] Querverweise: {ex}")
+            try:
+                self._geraete_aktualisieren()
+            except Exception as ex:
+                print(f"[KatieCAD] Geraete: {ex}")
+            try:
+                self._titelfelder_aktualisieren()
+            except Exception as ex:
+                print(f"[KatieCAD] Schriftkopf: {ex}")
+            self._modell_stand = self._modell_stand_jetzt()
+        _t1 = time.perf_counter()
+        _t_raster = 0.0
         for tag in ("element", "blatt", "layout", "auswahl_highlight",
                     "vp_griffe", "griffe"):
             c.delete(tag)
@@ -5187,13 +6306,18 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             # release font objects, otherwise they grow with every zoom level.
             self._font_cache.clear()
         if not self._ist_layout():
+            kull = self._kull_fenster() if len(self.elemente) > KULL_AB else None
             for el in self.elemente:
                 l = self.layers.get(el.layer)
-                if l and not l.sichtbar:
+                if (l and not l.sichtbar) or _etage_aus(self, el):
+                    continue
+                if kull is not None and self._ausserhalb(el, kull):
                     continue
                 self._zeichne_element(el)
             self._zeichne_auswahl_highlights()
+            _tr = time.perf_counter()
             self._zeichne_raster()
+            _t_raster = time.perf_counter() - _tr
             self._eig_palette_nachziehen()
         else:
             self._zeichne_blatt()
@@ -5208,6 +6332,80 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             c.tag_lower("blatt")
         self._vorschau_neu()
         c.tag_raise("snapmarker")
+        self._xref_dialog_aktualisieren()
+        if getattr(self, "leistung_var", None) is not None and self.leistung_var.get():
+            self._leistung_melden(_t1 - _t0, time.perf_counter() - _t1 - _t_raster, _t_raster)
+
+    def _modell_stand_jetzt(self):
+        """Cheap fingerprint of the model: if it differs from the one of the last full redraw,
+        the recalculations may not be skipped."""
+        return (len(self.elemente), len(self.layers), self._ist_layout())
+
+    def _ansicht_neuzeichnen(self):
+        """Redraw after a pure view change (zoom/pan/fit)."""
+        self._ansicht_wartet = None
+        self.redraw(nur_ansicht=True)
+        if self._ist_layout():
+            self._zeichne_raster()
+
+    def _ansicht_planen(self):
+        """Coalesces view changes: many wheel/motion events -> one redraw when Tk is idle."""
+        if getattr(self, "_ansicht_wartet", None) is not None:
+            return
+        try:
+            self._ansicht_wartet = self.root.after_idle(self._ansicht_neuzeichnen)
+        except Exception:
+            self._ansicht_neuzeichnen()
+
+    def _ansicht_sofort(self):
+        """Executes a pending view redraw immediately (e.g. when the mouse button is released)."""
+        w = getattr(self, "_ansicht_wartet", None)
+        if w is not None:
+            try:
+                self.root.after_cancel(w)
+            except Exception:
+                pass
+            self._ansicht_neuzeichnen()
+
+    def _kull_fenster(self):
+        """Visible area in mm (plus a margin) for the culling of large drawings."""
+        v = self.view
+        cw = self.canvas.winfo_width() or 1200
+        ch = self.canvas.winfo_height() or 700
+        m = KULL_RAND_PX
+        x0, y1 = self.px_to_mm(-m, -m)
+        x1, y0 = self.px_to_mm(cw + m, ch + m)
+        return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1), v["zoom"])
+
+    @staticmethod
+    def _ausserhalb(el, fenster):
+        """True if a simple element (line, circle, arc, polyline, hatch, text) lies completely
+        outside the visible area or is smaller than a pixel - it is then not drawn at all.
+        Other element types (walls, devices, dimensions ...) are always drawn."""
+        if type(el) not in _KULL_TYPEN:
+            return False
+        try:
+            b = el.bbox()
+            x0, y0, x1, y1, z = fenster
+            if b[2] < x0 or b[0] > x1 or b[3] < y0 or b[1] > y1:
+                return True
+            if type(el) in _KULL_WINZIG and (b[2] - b[0]) * z < 0.5 and (b[3] - b[1]) * z < 0.5:
+                return True
+        except Exception:
+            return False
+        return False
+
+    def _leistung_melden(self, t_modell, t_zeichnen, t_raster):
+        """Performance measurement (Settings > Show drawing speed): times of the last redraw."""
+        try:
+            n_el = len(self.elemente if not self._ist_layout() else self.layout_elemente)
+            n_obj = len(self.canvas.find_all())
+            txt = tr("msg.leistung", modell=int(t_modell * 1000), zeichnen=int(t_zeichnen * 1000),
+                     raster=int(t_raster * 1000), el=n_el, obj=n_obj)
+            self.status.set(txt)
+            print("[KatieCAD] " + txt)
+        except Exception as ex:
+            print(f"[KatieCAD] Leistungsmessung: {ex}")
 
     def _zeichne_viewport_griffe(self, vp):
         c = self.canvas
@@ -5365,7 +6563,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         msp.add_image(d, insert=(el.x, el.y), size_in_units=(el.breite, el.hoehe),
                       rotation=0, dxfattribs=attribs)
 
-    def import_bild(self):
+    def import_bild(self, pfad=None):
         """Inserts a raster image (PNG, JPG, ...) as a scalable element."""
         titel = tr("txt.0002")
         try:
@@ -5379,9 +6577,10 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         if self._ist_layout():
             self.status.set(tr("txt.0095"))
             return
-        pfad = filedialog.askopenfilename(
-            filetypes=[((tr("txt.0197")), bild_import.ENDUNGEN),
-                       ((tr("txt.0198")), "*.*")])
+        if not pfad:
+            pfad = filedialog.askopenfilename(
+                filetypes=[((tr("txt.0197")), bild_import.ENDUNGEN),
+                           ((tr("txt.0198")), "*.*")])
         if not pfad:
             return
         try:
@@ -5707,9 +6906,9 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             if sys.platform.startswith("win"):
                 os.startfile(pfad)
             elif sys.platform == "darwin":
-                subprocess.Popen(["open", pfad])
+                subprocess.Popen(["open", os.path.abspath(pfad)])
             else:
-                subprocess.Popen(["xdg-open", pfad])
+                subprocess.Popen(["xdg-open", os.path.abspath(pfad)])
         except Exception as e:
             print(f"[KatieCAD] Ordner konnte nicht geoeffnet werden: {e}")
 
@@ -5814,7 +7013,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         if sl.ist_sichtbar():
             sl.ausblenden()
         else:
-            sl.einblenden(vor=self._ansicht3d if self._ansicht3d is not None else self.canvas)
+            sl.einblenden(vor=self._zeichenflaeche())
         try:
             cfg = lade_konfiguration()
             cfg["sidebar_sichtbar"] = sl.ist_sichtbar()
@@ -6024,17 +7223,20 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             if sys.platform.startswith("win"):
                 os.startfile(pf)
             elif sys.platform == "darwin":
-                subprocess.run(["open", "-t", pf], check=True)
+                subprocess.run(["open", "-t", os.path.abspath(pf)], check=True)
             else:
-                subprocess.run(["xdg-open", pf], check=True)
+                subprocess.run(["xdg-open", os.path.abspath(pf)], check=True)
         except Exception as ex:
             messagebox.showwarning(
                 "Log", (tr("txt.0153", p0=ex, p1=pf)), parent=self.root)
 
-    def neu(self):
+    def neu(self, bestaetigen=True):
         """File > New: closes the current drawing and starts a new, empty single drawing.
         With an open project the WHOLE project is closed (sheets are managed in the side bar
         only). It never happens without asking."""
+        if self._tabs_da() and not self._tab_unberuehrt():
+            self.tab_neu()                     # the drawing in use stays open in its tab
+            return True
         p = self.projekt
         titel = tr("txt.0003")
         if p is not None:
@@ -6042,30 +7244,31 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                 frage = (tr("txt.0097", p0=p.name))
                 antwort = messagebox.askyesnocancel(titel, frage, parent=self.root)
                 if antwort is None:
-                    return
+                    return False
                 if antwort and not self.projekt_speichern():
-                    return
+                    return False
             else:
                 frage = (tr("txt.0098", p0=p.name))
-                if not messagebox.askyesno(titel, frage, default=messagebox.NO, parent=self.root):
-                    return
+                if bestaetigen and not messagebox.askyesno(titel, frage, default=messagebox.NO, parent=self.root):
+                    return False
             self._projekt_zuruecksetzen()
+            self._datei_pfad = None
             self.status.set(tr("msg.projekt.geschlossen"))
-            return
+            return True
         if self._dirty:
             antwort = messagebox.askyesnocancel(
                 titel,
                 (tr("txt.0099")), parent=self.root)
             if antwort is None:
-                return
+                return False
             if antwort:
                 if not self.speichern():
-                    return
-        elif not messagebox.askyesno(
+                    return False
+        elif bestaetigen and not messagebox.askyesno(
                 titel,
                 (tr("txt.0154")),
                 default=messagebox.NO, parent=self.root):
-            return
+            return False
         self.elemente = []
         self.layouts = [Layout("Layout1", Layout.STANDARD_FORMAT, "#1c132d")]
         self.aktives_layout = 0
@@ -6093,28 +7296,60 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.redraw()
         self._zeichne_raster()
         self._viewport_modus_anzeige_aktualisieren()
+        self._datei_pfad = None
+        return True
 
     def speichern(self):
+        """Save: a project saves without asking, a single drawing that has a file is written
+        to that file; only a drawing without a file asks for a name (like Save as)."""
         if self.projekt is not None:
             return self.projekt_speichern()
+        if self._datei_pfad:
+            return self._einzeldatei_schreiben(self._datei_pfad)
+        return self.speichern_unter()
+
+    def speichern_unter(self):
+        """Save as: always asks for the file; the drawing then belongs to the new file."""
+        if self.projekt is not None:
+            return self.projekt_speichern()          # a project has its own files
+        start = {}
+        if self._datei_pfad:
+            start = dict(initialdir=os.path.dirname(self._datei_pfad),
+                         initialfile=os.path.basename(self._datei_pfad))
         pfad = filedialog.asksaveasfilename(
             defaultextension=".cadjson",
             filetypes=[(tr("txt.0199"), "*.cadjson"),
-                       (tr("txt.0198"), "*.*")])
+                       (tr("txt.0198"), "*.*")], **start)
         if not pfad:
             return False
+        return self._einzeldatei_schreiben(pfad)
+
+    def _einzeldatei_schreiben(self, pfad):
         daten = self._zeichnung_daten()
         try:
-            with open(pfad, "w", encoding="utf-8") as f:
-                json.dump(daten, f, indent=2, ensure_ascii=False)
+            self._json_atomar_schreiben(pfad, daten)       # atomic; keeps the .bak
         except Exception as e:
             messagebox.showerror(tr("msg.speichern_fehlgeschlagen"), str(e))
             return False
         self._mark_clean()
+        self._datei_pfad = pfad
         self.status.set((tr("txt.0029", p0=pfad)))
         return True
 
     def oeffnen(self):
+        if self._tabs_da() and not self._tab_unberuehrt():
+            pfad = filedialog.askopenfilename(
+                filetypes=[(tr("txt.0199"), "*.cadjson"),
+                           (tr("txt.0198"), "*.*")])
+            if not pfad:
+                return
+            schon = self._tab_mit_datei(pfad)
+            if schon is not None:
+                self.tab_aktivieren(schon)
+                return
+            self.tab_neu()
+            self._einzeldatei_laden(pfad)
+            return
         if self._dirty:
             antwort = messagebox.askyesnocancel(
                 (tr("txt.0100")), self._speichern_frage_text("oeffnen"),
@@ -6133,18 +7368,74 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                        (tr("txt.0198"), "*.*")])
         if not pfad:
             return
+        self._einzeldatei_laden(pfad)
+
+    @staticmethod
+    def _daten_gueltig(d):
+        """Rough shape check of drawing data from a file (a broken or foreign file must not
+        leave the program half loaded)."""
+        if not isinstance(d, dict):
+            return False
+        for k in ("elemente", "layers", "layouts", "layout_elemente", "block_definitionen"):
+            if not isinstance(d.get(k, []), list):
+                return False
+        return all(isinstance(l, dict) and isinstance(l.get("name"), str)
+                   for l in d.get("layers", []))
+
+    def _einzeldatei_laden(self, pfad):
         try:
             with open(pfad, "r", encoding="utf-8") as f:
                 daten = json.load(f)
+            if not self._daten_gueltig(daten):
+                raise ValueError(tr("msg.datei_keine_zeichnung"))
         except Exception as e:
-            messagebox.showerror(tr("msg.oeffnen_fehlgeschlagen"), str(e))
+            messagebox.showerror(tr("msg.oeffnen_fehlgeschlagen"), str(e), parent=self.root)
             return
         self._projekt_fuer_einzeldatei_schliessen()
-        self._zeichnung_anwenden(daten)
+        self._datei_pfad = pfad
+        try:
+            self._zeichnung_anwenden(daten)
+        except Exception as e:
+            messagebox.showerror(tr("msg.oeffnen_fehlgeschlagen"), str(e), parent=self.root)
         self._undo_reset()
         self.status.set((tr("txt.0030", p0=pfad)))
 
+    def datei_von_aussen_oeffnen(self, pfad, blatt=None, nur_seiten=False):
+        """A file handed over by the system (double click in the file manager, 'Open with',
+        command line): .katieprj opens as project, anything else as a single drawing."""
+        pfad = os.path.abspath(str(pfad))
+        if not os.path.isfile(pfad):
+            messagebox.showerror(tr("msg.oeffnen_fehlgeschlagen"),
+                                 tr("msg.datei_fehlt", pfad=pfad), parent=self.root)
+            return
+        if pfad.lower().endswith(PROJEKT_ENDUNG):
+            if self._tabs_da() and not self._tab_unberuehrt():
+                self.projekt_aus_datei_oeffnen(pfad, blatt, nur_seiten, neuer_tab=True)
+            elif self._projekt_aenderungen_klaeren("wechseln"):
+                self.projekt_aus_datei_oeffnen(pfad, blatt, nur_seiten)
+            return
+        if self._tabs_da():
+            schon = self._tab_mit_datei(pfad)
+            if schon is not None:
+                self.tab_aktivieren(schon)
+                return
+            if not self._tab_unberuehrt():
+                self.tab_neu()
+                self._einzeldatei_laden(pfad)
+                return
+        if self._dirty:
+            antwort = messagebox.askyesnocancel(
+                tr("txt.0100"), self._speichern_frage_text("oeffnen"), parent=self.root)
+            if antwort is None or (antwort and not self.speichern()):
+                return
+        if self.projekt is not None and not messagebox.askyesno(
+                tr("msg.projekt.titel"), tr("msg.projekt.einzeldatei"), parent=self.root):
+            return
+        self._einzeldatei_laden(pfad)
+
     def _dict_zu_element(self, d):
+        if not isinstance(d, dict) or not isinstance(d.get("typ"), str):
+            return None                                 # damaged entry: skipped
         d = dict(d)
         typ = d.pop("typ")
         if typ in ("solid", "linien"):      # Legacy format: hatching whose
@@ -6168,7 +7459,11 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             if typ == "spline":     return Spline(**d)
             if typ == "wand":       return Wand(**d)
             if typ == "oeffnung":   return Oeffnung(**d)
+            if typ == "kabelkanal": return Kabelkanal(**d)
             if typ == "raum":       return Raum(**d)
+            if typ == "decke":      return Decke(**d)
+            if typ == "dach":       return Dach(**d)
+            if typ == "treppe":     return Treppe(**d)
             if typ == "text":       return Text(**d)
             if typ == "bemassung":  return Bemassung(**d)
             if typ == "viewport":   return Viewport(**d)
@@ -6188,6 +7483,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             if typ == "skizze3d":   return Skizze3D(**d)
             if typ == "bemassung3d": return Bemassung3D(**d)
             if typ == "text3d":     return Text3D(**d)
+            if typ == "xref":       return XrefElement(**d)
             if typ == "block":
                 kinder_dicts = d.pop("elemente", [])
                 kinder = []
@@ -6218,33 +7514,54 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             self._element_zu_dxf(msp, el)
         return doc
 
-    def export_dxf(self):
-        self._export_cad("dxf")
+    def _dxf_dokument_layout(self):
+        """ezdxf document of the ACTIVE LAYOUT (sheet in mm, like the project DXF export)."""
+        from katiecad.fileio import dxf_projekt as _dp
+        lay = self.layouts[self.aktives_layout]
+        seiten, _ = _dp.seiten_sammeln([(lay.name, self)], False)
+        if not seiten:
+            raise ValueError(tr("msg.druckp.keine_seiten")
+                             + ("\n\n" + _dp.FEHLER[0] if _dp.FEHLER else ""))
+        doc = ezdxf.new(dxfversion="R2010")
+        _dp.ISO_MODUS = self._dxf_iso_modus()
+        _dp.dxf_projekt_schreiben(doc, seiten, spalten=1)
+        return doc
 
-    def export_dwg(self):
-        self._export_cad("dwg")
+    def export_datei(self):
+        """One export for DXF and DWG: the file type chosen in the dialog decides."""
+        self._export_cad()
 
-    def _export_cad(self, art):
-        titel = art.upper()
+    def _export_cad(self):
+        titel = "DWG / DXF"
         if not EZDXF_VERFUEGBAR:
             messagebox.showwarning(titel,
                 (tr("txt.0101")))
             return
         pfad = filedialog.asksaveasfilename(
-            defaultextension="." + art,
-            filetypes=[((titel + tr("txt.0280")), "*." + art),
-                       (tr("txt.0198"), "*.*")])
+            defaultextension=".dxf",
+            filetypes=[((tr("txt.0200")), "*.dxf"), ((tr("txt.0201")), "*.dwg")])
         if not pfad:
             return
+        art = "dwg" if pfad.lower().endswith(".dwg") else "dxf"
+        titel = art.upper()
+        if not pfad.lower().endswith("." + art):
+            pfad += "." + art
         try:
             self._export_ziel = pfad            # images are written next to it
-            doc = self._dxf_dokument()
+            im_layout = self._ist_layout()            # layout view -> the sheet, model view -> the model
+            doc = self._dxf_dokument_layout() if im_layout else self._dxf_dokument()
             if art == "dwg":
                 from katiecad.fileio.cad_import import dxf_doc_als_dwg_speichern
-                dxf_doc_als_dwg_speichern(doc, pfad)
+                bericht = dxf_doc_als_dwg_speichern(doc, pfad)
             else:
                 doc.saveas(pfad)
-            self.status.set((tr("txt.0102", p0=titel, p1=pfad)))
+                bericht = ""
+            self.status.set((tr("txt.0102", p0=titel, p1=pfad))
+                            + " [" + (tr("msg.export.bereich_layout", name=self.layouts[self.aktives_layout].name)
+                                      if im_layout else tr("msg.export.bereich_modell")) + "]"
+                            + (" - " + bericht if bericht else ""))
+            if bericht and any(w in bericht for w in ("nicht übernommen", "als Linien")):
+                messagebox.showinfo(titel, tr("msg.dwg.bericht", bericht=bericht, pfad=pfad))
         except Exception as e:
             messagebox.showerror(titel,
                 (tr("txt.0155", p0=e)))
@@ -6278,10 +7595,14 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                 for zi, zeile in enumerate(t.inhalt.split("\n")):
                     tx, ty = el.text_pos()
                     ty += (len(t.inhalt.split("\n")) - 1) / 2.0 * el.hoehe * 1.4 - zi * el.hoehe * 1.4
+                    if NORMSCHRIFT.ist_normschrift(schrift_name(el.schriftart)):
+                        self._dxf_text(msp, zeile, tx, ty, el.hoehe, 0.0, el.layer, mitte=True,
+                                       fam=schrift_name(el.schriftart))
+                        continue
                     ent = msp.add_text(zeile, dxfattribs={**attribs, "height": el.hoehe})
                     ent.set_placement((tx, ty), align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
-            elif isinstance(el, (Wand, Oeffnung)):
-                if isinstance(el, Wand):
+            elif isinstance(el, (Wand, Oeffnung, Kabelkanal, Treppe, Dach)):
+                if isinstance(el, (Wand, Kabelkanal)):
                     for q in el.flaechen():
                         h = msp.add_hatch(dxfattribs=attribs)
                         h.set_solid_fill()
@@ -6292,7 +7613,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                 msp.add_lwpolyline(el.punkte, close=el.geschlossen, dxfattribs=attribs)
             elif isinstance(el, Text):
                 self._dxf_text(msp, el.inhalt, el.x, el.y, el.hoehe, el.winkel,
-                               el.layer, einfuegepunkt=el.einfuegepunkt)
+                               el.layer, einfuegepunkt=el.einfuegepunkt,
+                               fam=schrift_name(el.schriftart), fett=schrift_fett(el.schriftart))
             elif isinstance(el, Bemassung):
                 g = el.geometrie(self._einh_faktor(), self.dezimalkomma.get())
                 for (x1, y1, x2, y2) in g["linien"]:
@@ -6306,7 +7628,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                     msp.add_solid([(x, y), a, b, b], dxfattribs=attribs)
                 if g["text"]:
                     s, cx, cy, ang, w, h = g["text"]
-                    self._dxf_text(msp, s, cx, cy, h, ang, el.layer, mitte=True)
+                    self._dxf_text(msp, s, cx, cy, h, ang, el.layer, mitte=True,
+                                   fam=schrift_name(getattr(el, "schriftart", "Arial")))
             elif isinstance(el, ZUSAMMENGESETZT):
                 for kind in el.aufgeloest():
                     self._element_zu_dxf(msp, kind)
@@ -6328,7 +7651,17 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             print(f"Element konnte nicht exportiert werden: {e}")
 
     def _dxf_text(self, msp, inhalt, x, y, hoehe, winkel, layer,
-                  mitte=False, einfuegepunkt=None):
+                  mitte=False, einfuegepunkt=None, fam=None, fett=False):
+        stil = None
+        if fam and NORMSCHRIFT.ist_normschrift(fam):          # built-in ISO font
+            from katiecad.fileio import dxf_projekt as _dp
+            tmp = Text(x, y, inhalt, hoehe, winkel, fam,
+                       einfuegepunkt=einfuegepunkt or ("mitte_zentriert" if mitte else "unten_links"))
+            if self._dxf_iso_modus() == "linien":
+                for zug in tmp.striche_welt() or []:
+                    msp.add_lwpolyline(zug, dxfattribs={"layer": layer})
+                return
+            stil = _dp.iso_stil(msp.doc, NORMSCHRIFT.ist_kursiv(fam))
         try:
             from ezdxf.enums import TextEntityAlignment as A
         except Exception:
@@ -6353,6 +7686,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             einfuegepunkt = "mitte_zentriert" if mitte else "unten_links"
         align = zuordnung.get(einfuegepunkt)
 
+        extra = {"style": stil} if stil else {}
         if "\n" in inhalt:
             attach = {
                 "oben_links": 1, "oben_zentriert": 2, "oben_rechts": 3,
@@ -6362,13 +7696,13 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             m = msp.add_mtext(
                 inhalt.replace("\n", "\\P"),
                 dxfattribs={"layer": layer, "char_height": hoehe,
-                            "rotation": winkel, "attachment_point": attach})
+                            "rotation": winkel, "attachment_point": attach, **extra})
             m.set_location((x, y))
             return
 
         t = msp.add_text(inhalt,
                          dxfattribs={"layer": layer, "height": hoehe,
-                                     "rotation": winkel})
+                                     "rotation": winkel, **extra})
         if align is not None:
             try:
                 t.set_placement((x, y), align=align)
@@ -6377,32 +7711,45 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                 pass
         t.set_placement((x, y))
 
-    def _cad_import(self, art):
-        """Common import for DXF and DWG (art = 'dxf' | 'dwg')."""
-        titel = art.upper()
+    def _cad_import(self, pfad=None):
+        """One import for DXF and DWG (by file extension). Asks whether the drawing opens as a
+        NEW drawing or is added to the current one."""
+        titel = "DWG / DXF"
         if not CADIMPORT_VERFUEGBAR or not EZDXF_VERFUEGBAR:
             messagebox.showwarning(titel,
                 (tr("txt.0103")))
             return
-        pfad = filedialog.askopenfilename(
-            filetypes=[("DXF / DWG", "*.dxf *.dwg"),
-                       ((tr("txt.0200")), "*.dxf"),
-                       ((tr("txt.0201")), "*.dwg"),
-                       ((tr("txt.0198")), "*.*")])
         if not pfad:
             return
+        if self._ist_layout():
+            self.status.set(tr("txt.0095"))
+            return
+        art = "dwg" if pfad.lower().endswith(".dwg") else "dxf"
+        titel = art.upper()
+        neu_oeffnen = False
+        if self.elemente or self.projekt is not None or self._dirty:
+            dlg = ImportZielDialog(self.root, os.path.basename(pfad))
+            if dlg.result is None:
+                return
+            neu_oeffnen = dlg.result == "neu"
         try:
             self.root.config(cursor="watch")
             self.root.update_idletasks()
         except Exception:
             pass
         try:
-            erg = cadimport.importiere_datei(pfad, self.layers)
+            ziel_layer = dict(self.layers) if neu_oeffnen else self.layers
+            erg = cadimport.importiere_datei(pfad, ziel_layer)
             if not erg.elemente:
                 messagebox.showwarning(titel,
                     (tr("txt.0202")) +
                     self._import_bericht(erg))
                 return
+            if neu_oeffnen:
+                if not self.neu(bestaetigen=False):
+                    return
+                for nm, l in ziel_layer.items():         # layers of the file (neu() may reset them)
+                    self.layers.setdefault(nm, l)
             self._snapshot()
             self.elemente.extend(erg.elemente)
             self.layer_cb.config(values=list(self.layers.keys()))
@@ -6437,13 +7784,33 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         z += erg.hinweise
         return "\n".join(z)
 
-    def import_dxf(self):
-        self._cad_import("dxf")
+    def import_datei(self):
+        """One import for everything: DWG / DXF, PDF and images are recognised by the extension."""
+        try:
+            from katiecad.fileio import bild_import
+            bilder = bild_import.ENDUNGEN
+        except Exception:
+            bilder = "*.png *.jpg *.jpeg"
+        pfad = filedialog.askopenfilename(
+            filetypes=[(tr("dlg.import.alle"), "*.dwg *.dxf *.pdf " + bilder),
+                       ("DXF / DWG", "*.dxf *.dwg"),
+                       ((tr("txt.0203")), "*.pdf"),
+                       ((tr("txt.0197")), bilder),
+                       ((tr("txt.0198")), "*.*")])
+        if not pfad:
+            return
+        ext = os.path.splitext(pfad)[1].lower()
+        if ext in (".dxf", ".dwg"):
+            self._cad_import(pfad)
+        elif ext == ".pdf":
+            self.import_pdf(pfad)
+        elif ("*" + ext) in bilder.split():
+            self.import_bild(pfad)
+        else:
+            messagebox.showwarning(tr("menu.datei.import"),
+                                   tr("dlg.import.unbekannt", ext=ext or "?"), parent=self.root)
 
-    def import_dwg(self):
-        self._cad_import("dwg")
-
-    def import_pdf(self):
+    def import_pdf(self, pfad=None):
         """Imports one page of a PDF as vector geometry; PDF layers (optional
         content groups) become KatieCAD layers."""
         titel = "PDF"
@@ -6458,9 +7825,10 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         if self._ist_layout():
             self.status.set(tr("txt.0095"))
             return
-        pfad = filedialog.askopenfilename(
-            filetypes=[((tr("txt.0203")), "*.pdf"),
-                       ((tr("txt.0198")), "*.*")])
+        if not pfad:
+            pfad = filedialog.askopenfilename(
+                filetypes=[((tr("txt.0203")), "*.pdf"),
+                           ((tr("txt.0198")), "*.*")])
         if not pfad:
             return
         try:
@@ -6541,6 +7909,12 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             h(text=((tr("txt.0286") if self.letzter_punkt is None else (tr("txt.0287") if self.kreis_modus.get() == "radius" else tr("txt.0288")))))
         elif w == "raum":
             h(text=tr("msg.raum.hinweis"))
+        elif w == "decke":
+            h(text=tr("msg.decke.hinweis"))
+        elif w == "dach":
+            h(text=tr("msg.dach.hinweis"))
+        elif w == "treppe":
+            h(text=tr("msg.treppe.start" if self.letzter_punkt is None else "msg.treppe.richtung"))
         elif w == "rechteck":
             h(text=((tr("txt.0289") if self.letzter_punkt is None else tr("txt.0290"))))
         elif w == "bogen":
@@ -6607,7 +7981,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         einh = self._einh_faktor()
         try:
             wort = text.upper()
-            if w in ("polylinie", "spline", "wand", "raum") and self.aktuelle_polylinie and wort in (
+            if w in ("polylinie", "spline", "wand", "raum", "decke", "dach", "kanal") and self.aktuelle_polylinie and wort in (
                     "S", "SCHLIESSEN", "C", "CLOSE"):
                 self._polylinie_abschliessen(geschlossen=True)
                 self.letzter_punkt = None
@@ -6637,7 +8011,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                 self._eingabe_kreis(text, einh)
             elif w == "rechteck":
                 self._eingabe_rechteck(text, einh)
-            elif w in ("polylinie", "spline", "wand", "raum"):
+            elif w in ("polylinie", "spline", "wand", "raum", "decke", "dach", "kanal"):
                 self._eingabe_polylinie(text, einh)
             elif w in ("bogen", "bemassung", "ellipse"):
                 self._eingabe_punkt_werkzeug(text, einh)
@@ -7041,9 +8415,16 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                            (el.x2, el.y2), (el.x1, el.y2)], True)]
         if isinstance(el, Raum):
             return el.prims(self.dezimalkomma.get())
-        if isinstance(el, (Wand, Oeffnung)):
-            fl = [("f", q) for q in el.flaechen()] if isinstance(el, Wand) else []
+        if isinstance(el, Treppe) and _treppe_von_unten(self, el):
+            return [("l", pl, c) for pl, c in el.prims_unten()]
+        if isinstance(el, (Wand, Oeffnung, Kabelkanal, Treppe, Dach)):
+            fl = [("f", q) for q in el.flaechen()] if isinstance(el, (Wand, Kabelkanal)) else []
             return fl + [("l", pl, c) for pl, c in el.prims()]
+        if isinstance(el, Dach):
+            return [("l", pl, c) for pl, c in el.prims()]
+        if isinstance(el, Decke):               # stairwell openings (stairs below) as outlines
+            return ([("l", list(el.punkte), True)] if len(el.punkte) >= 2 else []) + \
+                   [("l", list(l), True) for l in getattr(el, "_aussparungen", [])]
         if isinstance(el, Polylinie):
             return [("l", list(el.punkte), el.geschlossen)] if len(el.punkte) >= 2 else []
         if isinstance(el, Kreis):
@@ -7082,6 +8463,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             for kind in el.aufgeloest():
                 out.extend(self._el_polylinien(kind, skala))
             return out
+        if isinstance(el, (Wand, Kabelkanal)):                    # selection frame: outline only, not the hatch
+            return [(pl, c) for pl, c in el.prims(schraffur=False)]
         out = [(p[1], p[2]) for p in self._prims(el, skala) if p[0] == "l"]
         if isinstance(el, Bemassung):
             g = el.geometrie(self._einh_faktor(), self.dezimalkomma.get())
@@ -7165,6 +8548,23 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             c.create_line(ux_px, uy_px,
                           ux_px + ex[0] * w_px, uy_px + ex[1] * w_px,
                           fill=farbe, tags=tags)
+            return
+
+        if NORMSCHRIFT.ist_normschrift(schrift_name(fam)):
+            # built-in stroke font: draw the strokes as lines
+            kur = NORMSCHRIFT.ist_kursiv(schrift_name(fam))
+            breite_px = max(1.0, NORMSCHRIFT.strichbreite(hoehe, schrift_fett(fam)) * skala)
+            for i, z in enumerate(zeilen):
+                up = (n - 1 - i) * TEXT_ZEILE * hoehe * skala + 0.3 * hoehe * skala
+                ox = ux_px + ey[0] * up
+                oy = uy_px + ey[1] * up
+                for zug in NORMSCHRIFT.zeile_zuege(z, hoehe, kur):
+                    pts = [(ox + (ex[0] * qx + ey[0] * qy) * skala,
+                            oy + (ex[1] * qx + ey[1] * qy) * skala) for (qx, qy) in zug]
+                    for teil in clip_polyline(pts, clip):
+                        flat = [v for q in teil for v in q]
+                        c.create_line(*flat, fill=farbe, width=breite_px, tags=tags,
+                                      capstyle=tk.ROUND, joinstyle=tk.ROUND)
             return
 
         em = max(4, min(600, int(round(h_px / CAD_VERSALHOEHE))))
@@ -7576,12 +8976,16 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                 txt = (f"R {r / einh:.2f}" if self.kreis_modus.get() == "radius"
                        else f"D {2 * r / einh:.2f}")
                 label(lp[0] + r, lp[1], txt)
-        elif w == "raum" and self.aktuelle_polylinie:
+        elif w in ("raum", "decke", "dach") and self.aktuelle_polylinie:
             pts = list(self.aktuelle_polylinie) + [pt]
             zeige(Polylinie(pts, geschlossen=len(pts) >= 3))
             a = self.aktuelle_polylinie[-1]
             label((a[0] + pt[0]) / 2, (a[1] + pt[1]) / 2,
                   f"{math.hypot(pt[0] - a[0], pt[1] - a[1]) / einh:.2f} {unit}")
+        elif w == "treppe" and lp is not None and math.hypot(pt[0] - lp[0], pt[1] - lp[1]) > 1e-6:
+            zeige(Treppe(lp[0], lp[1], math.degrees(math.atan2(pt[1] - lp[1], pt[0] - lp[0])),
+                         **self._treppe_vorgabe()))
+            label((lp[0] + pt[0]) / 2, (lp[1] + pt[1]) / 2, f"{math.degrees(math.atan2(pt[1] - lp[1], pt[0] - lp[0])) % 360.0:.1f}°")
         elif w == "rechteck" and lp is not None:
             zeige(Rechteck(lp[0], lp[1], pt[0], pt[1]))
             label((lp[0] + pt[0]) / 2, (lp[1] + pt[1]) / 2,
@@ -7603,6 +9007,13 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                 zeige(Polylinie(spline_punkte(pts)))
             elif len(pts) == 2:
                 zeige(Polylinie(pts))
+            a = self.aktuelle_polylinie[-1]
+            label((a[0] + pt[0]) / 2, (a[1] + pt[1]) / 2,
+                  f"{math.hypot(pt[0] - a[0], pt[1] - a[1]) / einh:.2f} {unit}")
+        elif w == "kanal" and self.aktuelle_polylinie:
+            pts = list(self.aktuelle_polylinie) + [pt]
+            for st in self._kanal_stuecke(pts):
+                zeige(st)
             a = self.aktuelle_polylinie[-1]
             label((a[0] + pt[0]) / 2, (a[1] + pt[1]) / 2,
                   f"{math.hypot(pt[0] - a[0], pt[1] - a[1]) / einh:.2f} {unit}")
@@ -7690,13 +9101,20 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         ref = None
         el = self._griff_drag_el
         gid = str(self._griff_drag_id)
-        if self.ortho.get() and hasattr(el, "punkte") and gid[:1] == "p" and gid[1:].isdigit():
-            i, n = int(gid[1:]), len(el.punkte)
-            if n >= 2:                                    # Ortho relative to the neighbouring vertex
-                ref = el.punkte[i - 1] if (i > 0 or getattr(el, "geschlossen", False)) else el.punkte[1]
-        pt = self._eingabepunkt(event, ref)
+        if self.ortho.get():
+            if hasattr(el, "punkte") and gid[:1] == "p" and gid[1:].isdigit():
+                i, n = int(gid[1:]), len(el.punkte)
+                if n >= 2:                                # Ortho relative to the neighbouring vertex
+                    ref = el.punkte[i - 1] if (i > 0 or getattr(el, "geschlossen", False)) else el.punkte[1]
+            elif isinstance(el, Linie) and gid in ("p1", "p2"):
+                ref = (el.x2, el.y2) if gid == "p1" else (el.x1, el.y1)   # Ortho to the other end
+        pt = self._eingabepunkt(event, ref, marker=False)
         self._griff_drag_el.griff_bewegen(self._griff_drag_id, pt[0], pt[1])
-        self.redraw()
+        self.redraw()                                      # redraw wipes the snap marker ...
+        x, y = self._px_zu_ctx(event.x, event.y)
+        snap = self._snap_ctx(x, y, ref)
+        if snap:                                           # ... so it is drawn again afterwards
+            self._zeichne_snap_marker(snap[0], snap[1], snap[2])
 
     def _vp_start_move(self, vp, x_mm, y_mm):
         base = (x_mm, y_mm)
@@ -8135,7 +9553,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         nur = {id(e) for e in (self._op or {}).get("objekte") or []}
         for el in self._aktuelle_elemente_liste():
             l = self.layers.get(el.layer)
-            if l and not l.sichtbar:
+            if (l and not l.sichtbar) or _etage_aus(self, el):
                 continue
             if nur and id(el) not in nur:
                 continue
@@ -8217,6 +9635,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._clipboard = [e.to_dict() for e in op["objekte"]]
         self._clipboard_basispunkt = op["basis"]
         self._clipboard_mit_basis = True
+        self._zwischenablage_teilen()
         n = len(self._clipboard)
         self._op_beenden(
             (tr("txt.0050", p0=n)))
@@ -8423,7 +9842,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
     def _eingabe_leer(self):
         if self._op is not None:
             self._op_rechtsklick()
-        elif (self.aktives_werkzeug.get() in ("polylinie", "spline", "wand", "raum")
+        elif (self.aktives_werkzeug.get() in ("polylinie", "spline", "wand", "raum", "decke", "dach", "kanal")
               and self.aktuelle_polylinie):
             self._polylinie_abschliessen(geschlossen=False)
             self.letzter_punkt = None
@@ -8452,6 +9871,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             return
         if cmd in ("raster", "fang"):
             self._cmd_wert(cmd, arg)
+        elif cmd == "cursorsize":
+            self._cmd_cursorsize(arg)
         elif cmd in ("ofang", "ortho"):
             var = self.osnap if cmd == "ofang" else self.ortho
             a = arg.upper()
@@ -8534,6 +9955,10 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             self.block_liste()
         elif cmd == "block:explode":
             self.block_aufloesen()
+        elif cmd == "xref:verwalten":
+            self.xref_verwalten()
+        elif cmd == "xref:hinzufuegen":
+            self.xref_hinzufuegen()
         elif cmd.startswith("bem:"):
             self._bem_art_starten(cmd[4:])
         elif cmd.startswith("tool:"):
@@ -8597,12 +10022,15 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                           command=lambda: self._op_start("scale"))
             m.add_command(label=tr("menu.bearbeiten.spiegeln"),
                           command=lambda: self._op_start("mirror"))
+            m.add_cascade(label=tr("menu.bearbeiten.reihenfolge"),
+                          menu=self._reihenfolge_menue(m, **stil))
             if any(isinstance(e, BlockReferenz) and e.attribut_definitionen()
                    for e in self.auswahl):
                 m.add_command(label=tr("menu.bloecke.attedit"),
                               command=self.attribute_bearbeiten)
             # NEW: explode block if a block is in the selection
-            if any(isinstance(e, BlockReferenz) for e in self.auswahl):
+            if any(isinstance(e, BlockReferenz) and not isinstance(e, XrefElement)
+                   for e in self.auswahl):
                 m.add_command(label=tr("menu.einfuegen.block_aufloesen"),
                               command=self.block_aufloesen)
             if any(isinstance(e, Bemassung) for e in self.auswahl):
@@ -8650,6 +10078,55 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         m.add_command(label=(tr("txt.0125")),
                       command=self.zoom_grenzen)
         self._menue_zeigen(m, event.x_root, event.y_root)
+
+    @staticmethod
+    def reihenfolge_aendern(liste, auswahl, modus):
+        """Changes the drawing order (list order = order of drawing: the last is on top) of the
+        `auswahl` objects inside `liste`, in place. modus: "vorn" (to the front), "hinten" (to
+        the back), "vor" / "zurueck" (one step). The order among the selected objects is kept.
+        Returns True when something changed."""
+        ids = {id(e) for e in auswahl}
+        alt = list(liste)
+        if modus in ("vorn", "hinten"):
+            sel = [e for e in alt if id(e) in ids]
+            rest = [e for e in alt if id(e) not in ids]
+            neu = rest + sel if modus == "vorn" else sel + rest
+        else:
+            neu = list(alt)
+            if modus == "vor":
+                for i in range(len(neu) - 2, -1, -1):
+                    if id(neu[i]) in ids and id(neu[i + 1]) not in ids:
+                        neu[i], neu[i + 1] = neu[i + 1], neu[i]
+            else:
+                for i in range(1, len(neu)):
+                    if id(neu[i]) in ids and id(neu[i - 1]) not in ids:
+                        neu[i], neu[i - 1] = neu[i - 1], neu[i]
+        if all(a is b for a, b in zip(alt, neu)):
+            return False
+        liste[:] = neu
+        return True
+
+    def zeichenreihenfolge(self, modus):
+        """Selected objects to the front / back or one step up / down (what lies above what)."""
+        if not self.auswahl:
+            self.status.set(tr("msg.reihenfolge.waehlen"))
+            return
+        liste = self.layout_elemente if self._ist_layout() else self.elemente
+        self._snapshot()
+        if self.reihenfolge_aendern(liste, self.auswahl, modus):
+            self.redraw()
+            self.status.set(tr("msg.reihenfolge.ok", n=len(self.auswahl)))
+        else:
+            self.status.set(tr("msg.reihenfolge.keine"))
+
+    def _reihenfolge_menue(self, eltern, **stil):
+        """Submenu "Draw order" (context menu and Edit menu)."""
+        sm = tk.Menu(eltern, **stil)
+        for modus, key in (("vorn", "vorn"), ("vor", "vor"), ("zurueck", "zurueck"),
+                           ("hinten", "hinten")):
+            sm.add_command(label=tr("menu.bearbeiten.reihenfolge." + key),
+                           command=lambda m=modus: self.zeichenreihenfolge(m))
+        return sm
 
     def texte_zuruecksetzen(self):
         """Puts the freely moved texts of the selected objects (terminals,
@@ -8987,7 +10464,98 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         tmp = pfad + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(daten, f, indent=2, ensure_ascii=False)
+        if lade_konfiguration().get("bak_anlegen") is not False:
+            SICH.bak_anlegen(pfad)                       # previous version -> <file>.bak
         os.replace(tmp, pfad)
+
+    # --------------------------------------------------------
+    # Backup files and automatic saving
+    # --------------------------------------------------------
+    def _bak_umschalten(self):
+        daten = lade_konfiguration()
+        daten["bak_anlegen"] = bool(self.bak_var.get())
+        speichere_konfiguration(daten)
+        self.status.set(tr("msg.bak.an" if self.bak_var.get() else "msg.bak.aus"))
+
+    def _autosave_einstellen(self):
+        daten = lade_konfiguration()
+        aktuell = SICH.minuten_pruefen(daten.get("autosave_min"))
+        neu = simpledialog.askinteger(
+            tr("menu.datei.autosave"), tr("msg.autosave.minuten", max=SICH.MAX_MINUTEN),
+            initialvalue=aktuell, minvalue=0, maxvalue=SICH.MAX_MINUTEN, parent=self.root)
+        if neu is None:
+            return
+        daten["autosave_min"] = int(neu)
+        speichere_konfiguration(daten)
+        self._autosave_letzte = time.time()
+        self.status.set(tr("msg.autosave.an", n=neu) if neu else tr("msg.autosave.aus"))
+
+    def _autosave_quelle(self):
+        p = getattr(self, "projekt", None)
+        try:
+            if p is not None and p.blaetter:
+                return p.blatt_pfad(p.aktiv)
+        except Exception:
+            pass
+        return self._datei_pfad
+
+    def _autosave_tick(self):
+        """Every 30 s: if there are unsaved changes and the interval has passed, writes the
+        autosave (never over the original file)."""
+        try:
+            minuten = SICH.minuten_pruefen(lade_konfiguration().get("autosave_min"))
+            jetzt = time.time()
+            letzte = getattr(self, "_autosave_letzte", None)
+            if letzte is None:
+                letzte = self._autosave_letzte = jetzt
+            if minuten and self._dirty and jetzt - letzte >= minuten * 60:
+                SICH.schreiben(konfig_ordner(), os.getpid(), self._zeichnung_daten(),
+                               self._autosave_quelle())
+                self._autosave_letzte = jetzt
+            elif not self._dirty:
+                self._autosave_letzte = jetzt
+        except Exception as e:
+            print(f"[KatieCAD] Autospeichern: {e}")
+        try:
+            self.root.after(30000, self._autosave_tick)
+        except tk.TclError:
+            pass
+
+    def _autosave_wiederherstellen(self):
+        """At start: offers the autosave of a crashed session (the newest one)."""
+        try:
+            alle = SICH.verwaiste(konfig_ordner(), maximal=1)
+            if not alle or self._dirty or self.elemente:
+                return
+            pfad, zeit, quelle, daten = alle[0]
+            wann = time.strftime("%d.%m.%Y %H:%M", time.localtime(zeit))
+            antwort = messagebox.askyesnocancel(
+                tr("msg.autosave.titel"),
+                tr("msg.autosave.frage", zeit=wann,
+                   quelle=quelle or tr("msg.autosave.unbenannt")),
+                parent=self.root)
+            if antwort is None:
+                return                                   # later: stays for the next start
+            if antwort:
+                if not self._daten_gueltig(daten):
+                    SICH.beiseite_legen(pfad)
+                    messagebox.showerror(tr("msg.autosave.titel"), tr("msg.datei_keine_zeichnung"),
+                                         parent=self.root)
+                    return
+                self._projekt_fuer_einzeldatei_schliessen()
+                self._datei_pfad = None
+                try:
+                    self._zeichnung_anwenden(daten)
+                except Exception as e:
+                    SICH.beiseite_legen(pfad)            # keep it, but do not ask again
+                    messagebox.showerror(tr("msg.autosave.titel"), str(e), parent=self.root)
+                    return
+                self._undo_reset()
+                self._mark_dirty()
+                self.status.set(tr("msg.autosave.wiederhergestellt"))
+            SICH.datei_entfernen(pfad)
+        except Exception as e:
+            print(f"[KatieCAD] Wiederherstellung: {e}")
 
     def _zeichnung_in_datei(self, pfad):
         """Writes the current drawing (raises OSError on errors)."""
@@ -9049,10 +10617,15 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         """Loads sheet `index` of the project into the work area."""
         p = self.projekt
         pfad = p.blatt_pfad(index)
+        alt = getattr(self, "_gesperrtes_blatt", None)
+        if alt and alt != pfad:
+            FENSTER.freigeben(alt)
+        FENSTER.sperren(pfad)                  # no other KatieCAD window opens it meanwhile
+        self._gesperrtes_blatt = pfad
         try:
             with open(pfad, "r", encoding="utf-8") as f:
                 daten = json.load(f)
-            if not isinstance(daten, dict):
+            if not self._daten_gueltig(daten):
                 raise ValueError("kein JSON-Objekt")
         except (OSError, ValueError):
             messagebox.showwarning(tr("msg.projekt.titel"),
@@ -9086,7 +10659,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self._update_titel()
 
     def projekt_erstellen(self):
-        if not self._projekt_aenderungen_klaeren("wechseln"):
+        neuer_tab = self._tabs_da() and not self._tab_unberuehrt()
+        if not neuer_tab and not self._projekt_aenderungen_klaeren("wechseln"):
             return
         start = lade_konfiguration().get("letzter_projektordner", "")
         if not start or not os.path.isdir(start):
@@ -9114,6 +10688,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                                  tr("msg.projekt.fehler", fehler=e),
                                  parent=self.root)
             return
+        if neuer_tab:
+            self.tab_neu()
         self.projekt = p
         self._einpolig_sync()
         self._undo_pro_blatt = {}
@@ -9123,7 +10699,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.status.set(tr("msg.projekt.erstellt", name=p.name, pfad=p.ordner))
 
     def projekt_oeffnen(self):
-        if not self._projekt_aenderungen_klaeren("wechseln"):
+        neuer_tab = self._tabs_da() and not self._tab_unberuehrt()
+        if not neuer_tab and not self._projekt_aenderungen_klaeren("wechseln"):
             return
         start = lade_konfiguration().get("letzter_projektordner", "")
         kw = {"initialdir": start} if start and os.path.isdir(start) else {}
@@ -9133,14 +10710,25 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                        ("*.*", "*.*")], **kw)
         if not pfad:
             return
-        self.projekt_aus_datei_oeffnen(pfad)
+        self.projekt_aus_datei_oeffnen(pfad, neuer_tab=neuer_tab)
 
-    def projekt_aus_datei_oeffnen(self, pfad):
+    def projekt_aus_datei_oeffnen(self, pfad, blatt=None, nur_seiten=False, neuer_tab=False):
+        if self._tabs_da():
+            # this project open in a tab already: show it (one project object per window)
+            for i, dok in enumerate(self._dokumente):
+                q = self.projekt if i == self._dok_aktiv else dok.zustand.get("projekt")
+                if q is not None and os.path.normcase(os.path.abspath(q.projektdatei)) == \
+                        os.path.normcase(os.path.abspath(pfad)):
+                    self.tab_aktivieren(i)
+                    if blatt is not None and blatt != self.projekt.aktiv:
+                        self.blatt_wechseln(blatt)
+                    return True
         try:
             p = Projekt.laden(pfad)
         except ProjektFehler as e:
             code = str(e)
             msg = (tr("msg.projekt.keine_projektdatei") if code == "kein_projekt"
+                   else tr("msg.projekt.unsichere_datei") if code == "unsichere_datei"
                    else tr("msg.projekt.fehler", fehler=code))
             messagebox.showerror(tr("msg.projekt.titel"), msg,
                                  parent=self.root)
@@ -9157,6 +10745,19 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                                  tr("msg.projekt.fehler", fehler=e),
                                  parent=self.root)
             return False
+        p.nur_seiten = bool(nur_seiten)
+        if blatt is not None and 0 <= blatt < len(p.blaetter):
+            p.aktiv = blatt
+        if FENSTER.gesperrt_von(p.blatt_pfad(p.aktiv)):
+            frei = [i for i in range(len(p.blaetter)) if not FENSTER.gesperrt_von(p.blatt_pfad(i))]
+            if not frei:
+                messagebox.showinfo(tr("msg.projekt.titel"),
+                                    tr("msg.fenster.gesperrt", name=p.blaetter[p.aktiv].name),
+                                    parent=self.root)
+                return False
+            p.aktiv = frei[0]
+        if neuer_tab:
+            self.tab_neu()
         self.projekt = p
         self._einpolig_sync()
         self._undo_pro_blatt = {}
@@ -9183,6 +10784,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def _projekt_zuruecksetzen(self):
         """Leave the project without asking; the work area becomes empty."""
+        FENSTER.freigeben(getattr(self, "_gesperrtes_blatt", None))
+        self._gesperrtes_blatt = None
         self.projekt = None
         self._einpolig_sync()
         self._undo_pro_blatt = {}
@@ -9311,6 +10914,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def projekt_eigenschaften(self):
         """Project data + revision table (used for title blocks on all sheets)."""
+        if self._nur_seiten_hinweis():
+            return
         p = self.projekt
         if p is None:
             self.status.set(tr("msg.projekt.kein_projekt"))
@@ -9359,6 +10964,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def projekt_umbenennen(self):
         """Rename project (project file and, if possible, the folder too)."""
+        if self._nur_seiten_hinweis():
+            return
         p = self.projekt
         if p is None:
             self.status.set(tr("msg.projekt.kein_projekt"))
@@ -9400,6 +11007,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.status.set(tr("msg.projekt.geschlossen"))
 
     def projekt_loeschen(self):
+        if self._nur_seiten_hinweis():
+            return
         p = self.projekt
         offen = p is not None
         if not offen:
@@ -9442,6 +11051,69 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             self.status.set(tr("msg.projekt.geloescht", name=p.name))
 
     # ---- Sheets --------------------------------------------------
+    # ---- several windows (common/fenster.py) --------------------------------------
+    def blatt_in_neuem_fenster(self, index):
+        """Opens sheet `index` of the project in a new window (sheet window)."""
+        p = self.projekt
+        if p is None or not (0 <= index < len(p.blaetter)):
+            return
+        name = p.blaetter[index].name
+        if index == p.aktiv:
+            messagebox.showinfo(tr("msg.projekt.titel"), tr("msg.fenster.hier_offen", name=name),
+                                parent=self.root)
+            return
+        if FENSTER.gesperrt_von(p.blatt_pfad(index)):
+            messagebox.showinfo(tr("msg.projekt.titel"), tr("msg.fenster.gesperrt", name=name),
+                                parent=self.root)
+            return
+        if FENSTER.neues_fenster(p.projektdatei, f"--blatt={index}", "--seitenfenster"):
+            self.status.set(tr("msg.fenster.gestartet"))
+
+    def _nur_seiten_hinweis(self):
+        """In a sheet window the sheet list and project settings belong to the main window:
+        True (and a message) when the action has to be done there."""
+        p = self.projekt
+        if p is not None and getattr(p, "nur_seiten", False):
+            messagebox.showinfo(tr("msg.projekt.titel"), tr("msg.fenster.nur_seiten"),
+                                parent=self.root)
+            return True
+        return False
+
+    def _mehrere_seiten_hinweis(self):
+        """Actions that rewrite several sheets: not while other windows have sheets open."""
+        if self._nur_seiten_hinweis():
+            return True
+        p = self.projekt
+        if p is not None and any(FENSTER.gesperrt_von(p.blatt_pfad(i)) for i in range(len(p.blaetter))):
+            messagebox.showinfo(tr("msg.projekt.titel"), tr("msg.fenster.andere_offen"),
+                                parent=self.root)
+            return True
+        return False
+
+    def _seitenliste_auffrischen(self, index):
+        """Sheet window: takes the current sheet list from the project file (the main window
+        may have added, renamed or moved sheets). -> index of the same sheet, or None."""
+        p = self.projekt
+        if p is None or not getattr(p, "nur_seiten", False):
+            return index
+        datei = p.blaetter[index].datei
+        aktuell = p.blaetter[p.aktiv].datei
+        try:
+            neu = Projekt.laden(p.projektdatei)
+        except ProjektFehler:
+            return index
+        p.blaetter, p.daten, p.doku = neu.blaetter, neu.daten, neu.doku
+        p.naechste_id = neu.naechste_id
+        dateien = [b.datei for b in p.blaetter]
+        if aktuell in dateien:
+            p.aktiv = dateien.index(aktuell)
+        self.seitenleiste.aktualisieren()
+        if datei not in dateien:
+            messagebox.showinfo(tr("msg.projekt.titel"), tr("msg.fenster.blatt_weg"),
+                                parent=self.root)
+            return None
+        return dateien.index(datei)
+
     def blatt_wechseln(self, index):
         """Switches to sheet `index`; silently saves the current one.
         Returns: True on success."""
@@ -9450,6 +11122,21 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             return False
         if index == p.aktiv:
             return True
+        index = self._seitenliste_auffrischen(index)
+        if index is None:
+            return False
+        if index == p.aktiv:
+            return True
+        if self._tabs_da():
+            schon = self._tab_mit_blatt(p, p.blaetter[index].datei)
+            if schon is not None and schon != self._dok_aktiv:
+                self.tab_aktivieren(schon)
+                return True
+        if FENSTER.gesperrt_von(p.blatt_pfad(index)):
+            messagebox.showinfo(tr("msg.projekt.titel"),
+                                tr("msg.fenster.gesperrt", name=p.blaetter[index].name),
+                                parent=self.root)
+            return False
         if not self._blatt_sichern():
             return False
         self._stacks_merken(p.blatt_pfad(p.aktiv))
@@ -9465,6 +11152,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         return True
 
     def blatt_neu(self):
+        if self._nur_seiten_hinweis():
+            return
         p = self.projekt
         if p is None:
             self.status.set(tr("msg.projekt.kein_projekt"))
@@ -9494,6 +11183,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def blatt_duplizieren(self):
         """Duplicates the active sheet completely (model, layouts, blocks)."""
+        if self._nur_seiten_hinweis():
+            return
         p = self.projekt
         if p is None:
             self.status.set(tr("msg.projekt.kein_projekt"))
@@ -9532,6 +11223,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         return idx or [p.aktiv]
 
     def blatt_loeschen(self):
+        if self._nur_seiten_hinweis():
+            return
         p = self.projekt
         if p is None:
             self.status.set(tr("msg.projekt.kein_projekt"))
@@ -9569,6 +11262,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def blatt_umbenennen(self, index=None):
         """Renames a sheet (default: the active one); possible at any time."""
+        if self._nur_seiten_hinweis():
+            return
         p = self.projekt
         if p is None:
             self.status.set(tr("msg.projekt.kein_projekt"))
@@ -9616,6 +11311,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def blatt_verschieben(self, delta):
         """Moves the selected sheets (one or several) up (-1) or down (+1)."""
+        if self._nur_seiten_hinweis():
+            return
         p = self.projekt
         if p is None:
             return
@@ -10078,17 +11775,19 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                               Klemme.FELDER, vor,
                               hinweis=tr("dlg.klemme.hinweis"),
                               ausgeblendet=getattr(self, "_kl_aus", set()),
-                              einpolig=getattr(self, "_kl_einpolig", False))
+                              einpolig=getattr(self, "_kl_einpolig", False),
+                              darstellung=getattr(self, "_kl_darst", "kreis"))
         if dlg.result is None:
             return
         w = dict(dlg.result["werte"])
+        self._kl_darst = dlg.result.get("darstellung") or "kreis"
         self._kl_einpolig = bool(dlg.result.get("einpolig"))
         self._kl_aus = set(dlg.result.get("ausgeblendet", ()))
         self._snapshot()
         daten = self._layer_daten_fuer(E_CLAMPS)
         daten["staerke"] = None
         kl = Klemme(x, y, w, ausgeblendet=getattr(self, "_kl_aus", set()),
-                    einpolig=self._kl_einpolig, **daten)
+                    einpolig=self._kl_einpolig, darstellung=self._kl_darst, **daten)
         self._ziel_liste().append(kl)
         n_ein = self._einrasten([kl])
         w["NUM"] = naechste_bezeichnung(w.get("NUM", ""))
@@ -10185,7 +11884,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             hinweis=tr("dlg.maske.hinweis") if ist_maske
             else tr("dlg.klemme.hinweis"),
             ausgeblendet=el.ausgeblendet, einpolig=el.einpolig,
-            pole=el.pole if ist_maske else None)
+            pole=el.pole if ist_maske else None,
+            darstellung=None if ist_maske else el.darstellung)
         if dlg.result is None:
             return
         self._snapshot()
@@ -10194,6 +11894,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                            if t in el.FELDER}
         if dlg.result.get("einpolig") is not None:
             el.einpolig = dlg.result["einpolig"]
+        if not ist_maske and dlg.result.get("darstellung"):
+            el.darstellung = dlg.result["darstellung"]
         if ist_maske and dlg.result.get("pole") is not None:
             el.pole = dlg.result["pole"]
         if ist_maske and dlg.result["rolle"]:
@@ -10231,7 +11933,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             kabel_kreuzungen(list(self.elemente) + [ghost])
         else:
             ghost = Klemme(pt[0], pt[1], self._kl_werte, ausgeblendet=getattr(self, "_kl_aus", set()),
-                           layer=self.aktiver_layer.get())
+                           darstellung=getattr(self, "_kl_darst", "kreis"), layer=self.aktiver_layer.get())
         self._clear_temp()
         for k in (ghost.aufgeloest(umriss=True) if wz == "koordinatenfeld"
                   else ghost.aufgeloest()):
@@ -10303,7 +12005,7 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def _el_sichtbar(self, el):
         l = self.layers.get(el.layer)
-        return not (l and not l.sichtbar)
+        return not (l and not l.sichtbar) and not _etage_aus(self, el)
 
     def _vp_name(self, vp):
         einh = self._einh_faktor()
@@ -10579,43 +12281,81 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                                   TB.make_info(p, i, SPRACHE["aktuell"], lay.format))
         return kontexte, nicht_lesbar
 
+    @staticmethod
+    def _je_layout(kontexte):
+        """[(name, ctx)] -> one entry per layout of every sheet (same sheet number, the layout
+        name is added when a sheet has several non-empty layouts). Report sheets (lists, cover
+        sheet) and sheets with one layout stay as they are. Empty layouts are skipped as long
+        as the sheet has another one with content."""
+        erg = []
+        for name, ctx in kontexte:
+            lays = list(getattr(ctx, "layouts", None) or [])
+            if getattr(ctx, "bericht", None) or len(lays) <= 1:
+                erg.append((name, ctx))
+                continue
+            belegt = [k for k, lay in enumerate(lays) if lay.elemente]
+            if not belegt:
+                erg.append((name, ctx))
+                continue
+            for k in belegt:
+                c = SimpleNamespace(**vars(ctx))
+                c.aktives_layout = k
+                erg.append((name if len(belegt) == 1 else f"{name} ({lays[k].name})", c))
+        return erg
+
     def projekt_dxf_exportieren(self):
-        """The whole project as ONE DXF file (sheets side by side, 4 per row)."""
+        """The whole project as ONE DXF or DWG file (sheets side by side, 4 per row);
+        the file type chosen in the dialog decides."""
+        titel = "DWG / DXF"
         p = self.projekt
         if p is None:
             self.status.set(tr("msg.projekt.kein_projekt"))
             return
         if not EZDXF_VERFUEGBAR:
-            messagebox.showwarning("DXF", (tr("txt.0101")))
+            messagebox.showwarning(titel, (tr("txt.0101")))
             return
         pfad = filedialog.asksaveasfilename(
             parent=self.root, defaultextension=".dxf", initialdir=p.ordner,
             initialfile=p.name + ".dxf",
-            filetypes=[("DXF", "*.dxf")])
+            filetypes=[((tr("txt.0200")), "*.dxf"), ((tr("txt.0201")), "*.dwg")])
         if not pfad:
             return
+        art = "dwg" if pfad.lower().endswith(".dwg") else "dxf"
+        titel = art.upper()
+        if not pfad.lower().endswith("." + art):
+            pfad += "." + art
         try:
             from katiecad.fileio.dxf_projekt import (seiten_sammeln,
                                                      dxf_projekt_schreiben)
             kontexte, nicht_lesbar = self._kontexte_vorbereiten(
                 list(range(len(p.blaetter))))
             seiten, uebersprungen = seiten_sammeln(
-                [(n, c) for _, n, c in kontexte], False)
+                self._je_layout([(n, c) for _, n, c in kontexte]), False)
             if not seiten:
                 from katiecad.fileio import dxf_projekt as _dp
                 raise ValueError(tr("msg.druckp.keine_seiten")
                                  + ("\n\n" + _dp.FEHLER[0] if _dp.FEHLER else ""))
             doc = ezdxf.new(dxfversion="R2010")
+            from katiecad.fileio import dxf_projekt as _dpm
+            _dpm.ISO_MODUS = self._dxf_iso_modus()
             dxf_projekt_schreiben(doc, seiten, spalten=4)
-            doc.saveas(pfad)
+            bericht = ""
+            if art == "dwg":
+                from katiecad.fileio.cad_import import dxf_doc_als_dwg_speichern
+                bericht = dxf_doc_als_dwg_speichern(doc, pfad)
+            else:
+                doc.saveas(pfad)
         except Exception as ex:
-            messagebox.showerror("DXF", (tr("txt.0155", p0=ex)), parent=self.root)
+            messagebox.showerror(titel, (tr("txt.0155", p0=ex)), parent=self.root)
             return
-        self.status.set(tr("msg.dxfp.fertig", n=len(seiten), pfad=pfad))
+        self.status.set(tr("msg.dxfp.fertig" if art == "dxf" else "msg.dwgp.fertig",
+                           n=len(seiten), pfad=pfad))
         rest = uebersprungen + nicht_lesbar
         if rest:
-            messagebox.showinfo("DXF", tr("msg.druckp.uebersprungen",
+            messagebox.showinfo(titel, tr("msg.druckp.uebersprungen",
                                           liste="\n".join(rest)), parent=self.root)
+        if bericht:
+            messagebox.showinfo(titel, tr("msg.dwg.bericht", bericht=bericht, pfad=pfad), parent=self.root)
 
     def projekt_drucken(self):
         p = self.projekt
@@ -10628,12 +12368,14 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         aktion, indizes, quelle, farbig, rahmen = dlg.result
         kontexte, nicht_lesbar = self._kontexte_vorbereiten(indizes)
         try:
-            pdf, uebersprungen = pdf_mehrseitig_erzeugen(
-                [(n, c) for _, n, c in kontexte], quelle, farbig, rahmen)
+            liste = [(n, c) for _, n, c in kontexte]
+            if quelle == "layout":
+                liste = self._je_layout(liste)           # every layout of a sheet on its own page
+            pdf, uebersprungen = pdf_mehrseitig_erzeugen(liste, quelle, farbig, rahmen)
         except Exception as ex:
             messagebox.showerror("PDF", str(ex), parent=self.root)
             return
-        n_seiten = len(kontexte) - len(uebersprungen)
+        n_seiten = len(liste) - len(uebersprungen)
         if aktion == "pdf":
             pfad = filedialog.asksaveasfilename(
                 parent=self.root, defaultextension=".pdf",
@@ -10693,6 +12435,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         """Gives devices with an incomplete designation ('-K', 'K?') the next
         free number (-K1, -K2 ...); numbers continue after the highest one
         in the whole project."""
+        if self._mehrere_seiten_hinweis():
+            return
         if self._ist_layout():
             self.status.set(tr("txt.0126"))
             return
@@ -10741,6 +12485,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def bauteilkatalog(self):
         """Parts catalogue (manufacturer / order number per TYP) of the project."""
+        if self._nur_seiten_hinweis():
+            return
         p = self.projekt
         if p is None:
             self.status.set(tr("msg.projekt.kein_projekt"))
@@ -10764,6 +12510,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         self.status.set(tr("txt.0053", p0=len(dlg.result)))
 
     def dokumentation_erzeugen(self):
+        if self._mehrere_seiten_hinweis():
+            return
         p = self.projekt
         if p is None:
             self.status.set(tr("msg.projekt.kein_projekt"))
@@ -10788,7 +12536,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
         p.doku = {"berichte": res["berichte"], "vorlage": res["vorlage"],
                   "klemmen_geraete": res["klemmen_geraete"],
                   "einpolig_auswerten": bool(res.get("einpolig_auswerten")),
-                  "format": res.get("format", "a4")}
+                  "format": res.get("format", "a4"),
+                  "schrift": res.get("schrift", "Arial")}
         self._einpolig_sync()
         vorlage = None
         try:
@@ -10805,7 +12554,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                 SPRACHE["aktuell"], SEI.spalten_ordner(programm, p.ordner),
                 klemmen_in_geraeteliste=res["klemmen_geraete"],
                 format=SEI.format_name(res.get("format")),
-                katalog=p.daten.get("bauteile", []))
+                katalog=p.daten.get("bauteile", []),
+                schrift=res.get("schrift", "Arial"))
             basis = self._leere_zeichnung_daten(einstellungen_uebernehmen=True)
             neu_aktiv = ANW.ins_projekt(p, vorne, hinten, basis,
                                         self._json_atomar_schreiben,
@@ -10884,6 +12634,8 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
     def dokumentation_excel(self):
         """Lists (device list, terminal diagram, cable plan, parts list ...) as ONE Excel
         workbook (.xlsx), one sheet per chosen list."""
+        if self._nur_seiten_hinweis():
+            return
         p = self.projekt
         if p is None:
             self.status.set(tr("msg.projekt.kein_projekt"))
@@ -11145,6 +12897,13 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
                            n=len(d.variante_liste())))
         self._update_eingabe_hinweis()
 
+    def _dxf_iso_modus(self):
+        """DXF export of the ISO font: "text" (TEXT with ISO style) or "linien" (strokes)."""
+        return "linien" if self.dxf_iso_var.get() == "linien" else "text"
+
+    def _dxf_iso_gesetzt(self):
+        self._config_setzen("dxf_iso", self._dxf_iso_modus())
+
     def _config_setzen(self, schluessel, wert):
         try:
             cfg = lade_konfiguration()
@@ -11242,11 +13001,24 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             self.status.set((tr("txt.0095")))
             return
         self._block_bibliothek_migrieren()
-        dlg = BlockBrowserDialog(
-            self.root, self._block_wurzeln(),
-            lambda pf: block_laden(pf, self._dict_zu_element))
-        standard = {os.path.normpath(w[1]) for w in self._block_wurzeln()}
-        neu = [w[1] for w in dlg.wurzeln]
+        dlg = BlockBrowserDialog(self.root, self._block_wurzeln(), self._block_datei_laden,
+                                 andockbar=not self._blockleiste_offen())
+        self._block_wurzeln_merken(dlg.wurzeln)
+        if dlg.angedockt:                  # "Dock as bar": the same browser as docked bar
+            cfg = self._blockleiste_konfig()
+            self.blockleiste_setzen(cfg.get("blockleiste_seite") or "rechts")
+            return
+        if dlg.result:
+            self.block_aus_datei_einfuegen(dlg.result)
+
+    def _block_datei_laden(self, pf):
+        """Block file -> BlockDefinition (raises on errors) - for the browser preview."""
+        return block_laden(pf, self._dict_zu_element)
+
+    def _block_wurzeln_merken(self, wurzeln):
+        """Keeps the folders added in the block browser (not the standard ones, the symbol
+        library or the project blocks folder - those are always shown)."""
+        neu = [w[1] for w in wurzeln]
         try:
             cfg = lade_konfiguration()
             cfg["block_wurzeln"] = [pf for pf in neu if os.path.normpath(pf) not in
@@ -11257,13 +13029,19 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             speichere_konfiguration(cfg)
         except Exception as ex:
             print(f"[KatieCAD] Konfiguration: {ex}")
-        if not dlg.result:
+
+    def block_aus_datei_einfuegen(self, pf):
+        """Starts inserting the block of file `pf`: the user then clicks the insertion
+        point (used by the block browser dialog and the docked bar)."""
+        if self._ist_layout():
+            self.status.set((tr("txt.0095")))
             return
+        self._block_bibliothek_migrieren()
         try:
-            d = block_laden(dlg.result, self._dict_zu_element)
+            d = block_laden(pf, self._dict_zu_element)
         except Exception as ex:
             messagebox.showerror(tr("msg.blockdatei.titel"),
-                                 tr("msg.blockdatei.fehler", pfad=dlg.result, fehler=ex),
+                                 tr("msg.blockdatei.fehler", pfad=pf, fehler=ex),
                                  parent=self.root)
             return
         self.block_bibliothek.setze(d, persistieren=False)
@@ -11277,6 +13055,9 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
     def _block_einfuegen_an(self, x, y):
         if not self._block_einfuege_name:
+            return
+        if self._block_einfuege_name == "__xref__":
+            self._xref_einfuegen_an(x, y)
             return
         d = self.block_bibliothek.get(self._block_einfuege_name)
         if d is None:
@@ -11324,9 +13105,12 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
             self.status.set(tr("msg.explode.keine_auswahl"))
             return
 
-        bloecke = [e for e in self.auswahl if isinstance(e, BlockReferenz)]
+        bloecke = [e for e in self.auswahl
+                   if isinstance(e, BlockReferenz) and not isinstance(e, XrefElement)]
         if not bloecke:
-            self.status.set(tr("msg.explode.keine_bloecke"))
+            self.status.set(tr("msg.xref.nicht_sprengen")
+                            if any(isinstance(e, XrefElement) for e in self.auswahl)
+                            else tr("msg.explode.keine_bloecke"))
             return
 
         self._snapshot()
@@ -11336,14 +13120,14 @@ class CadApp(AendernMixin, Ansicht3DMixin, ToolbarDockMixin):
 
         # other selected elements stay selected
         for el in self.auswahl:
-            if not isinstance(el, BlockReferenz):
+            if el not in bloecke:
                 neue_auswahl.append(el)
 
         for ref in bloecke:
             if ref not in liste:
                 continue
             idx = liste.index(ref)
-            kinder = [deepcopy(k) for k in ref.aufgeloest()]
+            kinder = ref.sprengen()                   # attributes stay attributes
             liste.pop(idx)
             for k in kinder:
                 liste.insert(idx, k)
@@ -11867,6 +13651,13 @@ def fenstersymbol_setzen(root):
             except Exception:
                 pass
     png = _symbol_datei("KatieCAD.png")
+    if png and getattr(tk, "KT_SCHICHT", False):
+        try:                       # Kivy window: SDL icon (also the Dock icon on macOS)
+            from kivy.core.window import Window
+            Window.set_icon(png)
+            return
+        except Exception as e:
+            print(f"[KatieCAD] Fenstersymbol nicht gesetzt: {e}")
     if png:
         try:
             if PILLOW_VERFUEGBAR:
@@ -11891,6 +13682,32 @@ def main():
     root = tk.Tk()
     fenstersymbol_setzen(root)
     app = CadApp(root)
+    if sys.platform == "darwin" and getattr(tk, "KT_SCHICHT", False):
+        def _ueber_menue(versuch=0):           # "About KatieCAD" in the app menu -> own info window
+            try:
+                from katiecad.ui.kt import macmenu
+                if not macmenu.ueber_umleiten(app.zeige_info_fenster) and versuch < 5:
+                    root.after(700, lambda: _ueber_menue(versuch + 1))
+            except Exception as ex:
+                print(f"[KatieCAD] Info-Menue: {ex}")
+        root.after(700, _ueber_menue)
+    # file handed over by the system: Windows/Linux as argument, macOS as an Apple event
+    args = [a for a in sys.argv[1:] if a and not a.startswith("-")]
+    blatt = None
+    for a in sys.argv[1:]:
+        if a.startswith("--blatt="):
+            try:
+                blatt = int(a.split("=", 1)[1])
+            except ValueError:
+                pass
+    seitenfenster = "--seitenfenster" in sys.argv[1:]
+    if args:
+        root.after(300, lambda: app.datei_von_aussen_oeffnen(args[0], blatt, seitenfenster))
+    try:
+        root.createcommand("::tk::mac::OpenDocument",
+                           lambda *f: f and app.datei_von_aussen_oeffnen(f[0]))
+    except tk.TclError:
+        pass
     if "--bridge" in sys.argv or os.environ.get("KATIECAD_BRIDGE") == "1":
         from katiecad import automation
         automation.starten(app, int(os.environ.get("KATIECAD_BRIDGE_PORT",

@@ -1,7 +1,7 @@
 ; Inno Setup script - Windows installer for KatieCAD
-; Build:  iscc /DAppVersion=1.1.5 installer\KatieCAD.iss
+; Build:  iscc /DAppVersion=1.2.3 installer\KatieCAD.iss
 #ifndef AppVersion
-  #define AppVersion "1.1.5"
+  #define AppVersion "1.2.3"
 #endif
 
 [Setup]
@@ -12,7 +12,7 @@ AppPublisher=KatieCAD
 AppPublisherURL=https://github.com/Merecete/KatieCAD
 AppSupportURL=https://github.com/Merecete/KatieCAD/issues
 AppUpdatesURL=https://github.com/Merecete/KatieCAD/releases
-AppCopyright=MIT License
+AppCopyright=BSD 3-Clause License
 DefaultDirName={autopf}\KatieCAD
 DefaultGroupName=KatieCAD
 UninstallDisplayIcon={app}\KatieCAD.exe
@@ -22,25 +22,57 @@ Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+; Welcome page with the large banner at the left ("Welcome to the KatieCAD Setup Wizard"):
+; Inno Setup 6 hides it by default
+DisableWelcomePage=no
 SetupIconFile=..\KatieCAD.ico
 ; Banner images (made by tools\make_installer_images.py from KatieCAD_Setup_Banner.png);
 ; several sizes for the Windows scaling steps 100 % to 250 %
 WizardImageFile=wizard_large_164.bmp,wizard_large_192.bmp,wizard_large_246.bmp,wizard_large_328.bmp,wizard_large_410.bmp
 WizardSmallImageFile=wizard_small_55.bmp,wizard_small_64.bmp,wizard_small_83.bmp,wizard_small_110.bmp,wizard_small_138.bmp
 LicenseFile=..\LICENSE
+ChangesAssociations=yes
 
 [Languages]
 Name: "german"; MessagesFile: "compiler:Languages\German.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 
 [Messages]
-german.WelcomeLabel2=Dieser Assistent installiert [name/ver] auf Ihrem Computer.%n%nKatieCAD ist ein 2D-CAD-Programm mit Elektro-CAD, Schaltschrank-Planung und einfachem 3D – kostenlos und quelloffen (MIT-Lizenz).%n%nSchließen Sie vor dem Fortfahren bitte alle anderen Anwendungen.
-spanish.WelcomeLabel2=Este asistente instalará [name/ver] en su equipo.%n%nKatieCAD es un programa de CAD 2D con CAD eléctrico, planificación de armarios y 3D sencillo: gratuito y de código abierto (licencia MIT).%n%nAntes de continuar, cierre las demás aplicaciones.
-english.WelcomeLabel2=This wizard installs [name/ver] on your computer.%n%nKatieCAD is a 2D CAD program with electrical CAD, cabinet planning and simple 3D - free and open source (MIT license).%n%nPlease close all other applications before you continue.
+german.WelcomeLabel2=Dieser Assistent installiert [name/ver] auf Ihrem Computer.%n%nKatieCAD ist ein 2D-CAD-Programm mit Elektro-CAD, Schaltschrank-Planung und einfachem 3D – kostenlos und quelloffen (BSD-3-Clause-Lizenz).%n%nSchließen Sie vor dem Fortfahren bitte alle anderen Anwendungen.
+french.WelcomeLabel2=Cet assistant installe [name/ver] sur votre ordinateur.%n%nKatieCAD est un logiciel de DAO 2D avec schémas électriques, conception d'armoires et 3D simple – gratuit et open source (licence BSD à 3 clauses).%n%nVeuillez fermer toutes les autres applications avant de continuer.
+spanish.WelcomeLabel2=Este asistente instalará [name/ver] en su equipo.%n%nKatieCAD es un programa de CAD 2D con CAD eléctrico, planificación de armarios y 3D sencillo: gratuito y de código abierto (licencia BSD de 3 cláusulas).%n%nAntes de continuar, cierre las demás aplicaciones.
+english.WelcomeLabel2=This wizard installs [name/ver] on your computer.%n%nKatieCAD is a 2D CAD program with electrical CAD, cabinet planning and simple 3D - free and open source (BSD 3-Clause license).%n%nPlease close all other applications before you continue.
+
+[CustomMessages]
+german.AssocFiles=KatieCAD-Dateien (.cadjson, .katieprj) mit KatieCAD öffnen (Doppelklick)
+english.AssocFiles=Open KatieCAD files (.cadjson, .katieprj) with KatieCAD (double click)
+spanish.AssocFiles=Abrir archivos de KatieCAD (.cadjson, .katieprj) con KatieCAD (doble clic)
+french.AssocFiles=Ouvrir les fichiers KatieCAD (.cadjson, .katieprj) avec KatieCAD (double-clic)
+german.FileCadjson=KatieCAD-Zeichnung
+english.FileCadjson=KatieCAD drawing
+spanish.FileCadjson=Dibujo de KatieCAD
+french.FileCadjson=Dessin KatieCAD
+german.FileProject=KatieCAD-Projekt
+english.FileProject=KatieCAD project
+spanish.FileProject=Proyecto de KatieCAD
+french.FileProject=Projet KatieCAD
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+Name: "assoc"; Description: "{cm:AssocFiles}"
+
+[Registry]
+; per-user or per-machine, depending on the install mode; removed again on uninstall
+Root: HKA; Subkey: "Software\Classes\.cadjson"; ValueType: string; ValueName: ""; ValueData: "KatieCAD.Zeichnung"; Flags: uninsdeletevalue; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\.katieprj"; ValueType: string; ValueName: ""; ValueData: "KatieCAD.Projekt"; Flags: uninsdeletevalue; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\KatieCAD.Zeichnung"; ValueType: string; ValueName: ""; ValueData: "{cm:FileCadjson}"; Flags: uninsdeletekey; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\KatieCAD.Zeichnung\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\KatieCAD.exe,0"; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\KatieCAD.Zeichnung\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\KatieCAD.exe"" ""%1"""; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\KatieCAD.Projekt"; ValueType: string; ValueName: ""; ValueData: "{cm:FileProject}"; Flags: uninsdeletekey; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\KatieCAD.Projekt\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\KatieCAD.exe,0"; Tasks: assoc
+Root: HKA; Subkey: "Software\Classes\KatieCAD.Projekt\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\KatieCAD.exe"" ""%1"""; Tasks: assoc
 
 [Files]
 Source: "..\dist\KatieCAD\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion

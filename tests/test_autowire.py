@@ -102,4 +102,42 @@ blk = core.BlockReferenz(0, 0, "R", [VP(0, 5, wert="x", richtungen=[90])], winke
 check([k for k in blk.aufgeloest() if isinstance(k, VP)][0].richtungen == [180], "Block-Drehung dreht Pin-Richtungen")
 pn = VP(5, 5)
 check(pn.richtungen is None and VP(**{k: v for k, v in pn.to_dict().items() if k != "typ"}).richtungen is None, "Altwert None bleibt erhalten")
+# wires to a PE / PEN point are dashed, others not; relabelling takes it back
+pa, pb, pc = VP(100, 10, wert="L1"), VP(100, 50, wert="PE"), VP(100, 90, wert="2")
+elp = [pa, pb, pc]
+L.leitungen_automatisch(elp)
+ls = sorted([e for e in elp if isinstance(e, core.Leitung)], key=lambda e: e.y1)
+check(len(ls) == 2 and all(l.linientyp == L.PE_LINIENTYP for l in ls), "Leitungen an PE gestrichelt")
+pb.wert = "pen"
+L.leitungen_automatisch(elp)
+check(all(l.linientyp == L.PEN_LINIENTYP for l in elp if isinstance(l, core.Leitung)), "PEN (klein): strichpunkt")
+pc.wert = "PE"                 # device pin "PE" at the other end of a PEN wire: PEN wins
+L.leitungen_automatisch(elp)
+ls = sorted([e for e in elp if isinstance(e, core.Leitung)], key=lambda e: e.y1)
+check(ls[1].linientyp == L.PEN_LINIENTYP and ls[0].linientyp == L.PEN_LINIENTYP, "PEN gewinnt gegen PE")
+pb.wert = "PE"
+L.leitungen_automatisch(elp)
+check(ls[1].linientyp == L.PE_LINIENTYP, "PE - PE: strichlinie")
+pc.wert = "2"
+pb.wert = "N"
+L.leitungen_automatisch(elp)
+check(all(l.linientyp == "Volllinie (schmal)" for l in elp if isinstance(l, core.Leitung)), "nicht mehr PE -> durchgezogen")
+# whole net: PE cross reference at one end of a rail with junctions -> every piece dashed,
+# PEN anywhere in the net -> every piece dash-dot; a separate net stays solid
+qv = core.Querverweis(300, 0, "PE", "ankommend", 0)      # tip at (305, 0)
+v1 = core.Verbindung(320, 0, arme=[180, 0, 90], punkt=True)
+v2 = core.Verbindung(340, 0, arme=[180, 0, 90], punkt=True)
+pin1, pin2 = VP(320, 20, wert="PE"), VP(340, 20, wert="PE")
+fremd1, fremd2 = VP(500, 60, wert="1"), VP(500, 90, wert="2")
+elq = [qv, v1, v2, pin1, pin2, fremd1, fremd2]
+L.leitungen_automatisch(elq)
+lq = [e for e in elq if isinstance(e, core.Leitung)]
+check(len(lq) >= 4, "Schiene: Leitungen entstehen (%d)" % len(lq))
+mit = [l for l in lq if l.y1 < 25 and l.x1 < 400 and l.x2 < 400]
+check(mit and all(l.linientyp == L.PE_LINIENTYP for l in mit), "ganzes PE-Netz gestrichelt")
+fr = [l for l in lq if l.x1 >= 400]
+check(fr and all(l.linientyp == "Volllinie (schmal)" for l in fr), "anderes Netz durchgezogen")
+pin2.wert = "PEN"
+L.leitungen_automatisch(elq)
+check(all(l.linientyp == L.PEN_LINIENTYP for l in mit), "PEN im Netz -> ganzes Netz strichpunktiert")
 print(f"{ok} Checks bestanden")

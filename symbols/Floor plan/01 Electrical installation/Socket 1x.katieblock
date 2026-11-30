@@ -2,7 +2,7 @@
   "format": "katiecad-block",
   "version": 1,
   "block": {
-    "name": "Steckdose 1 fach",
+    "name": "Steckdose 1fach",
     "basispunkt": [
       0.0,
       0.0
@@ -51,6 +51,18 @@
         "prompt": "DEVICE",
         "wert": "-X",
         "sichtbar": true
+      },
+      {
+        "typ": "linie",
+        "layer": "0",
+        "farbe": "#c29bff",
+        "linientyp": "Volllinie (schmal)",
+        "eig_farbe": false,
+        "staerke": 0.35,
+        "x1": -99.9999999999909,
+        "y1": -175.0,
+        "x2": 99.99999999998727,
+        "y2": -175.0
       }
     ],
     "varianten": [
@@ -100,6 +112,18 @@
             "prompt": "DEVICE",
             "wert": "-X",
             "sichtbar": true
+          },
+          {
+            "typ": "linie",
+            "layer": "0",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": -99.9999999999909,
+            "y1": -175.0,
+            "x2": 99.99999999998727,
+            "y2": -175.0
           }
         ]
       },
@@ -149,6 +173,18 @@
             "prompt": "DEVICE",
             "wert": "-X",
             "sichtbar": true
+          },
+          {
+            "typ": "linie",
+            "layer": "0",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": 175.0,
+            "y1": 99.99999999998909,
+            "x2": 175.0,
+            "y2": -99.99999999998909
           }
         ]
       },
@@ -198,6 +234,18 @@
             "prompt": "DEVICE",
             "wert": "-X",
             "sichtbar": true
+          },
+          {
+            "typ": "linie",
+            "layer": "0",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": -99.9999999999909,
+            "y1": 175.0,
+            "x2": 99.99999999998727,
+            "y2": 175.0
           }
         ]
       },
@@ -247,6 +295,18 @@
             "prompt": "DEVICE",
             "wert": "-X",
             "sichtbar": true
+          },
+          {
+            "typ": "linie",
+            "layer": "0",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": -174.99999999999977,
+            "y1": 99.99999999998909,
+            "x2": -174.99999999999977,
+            "y2": -99.99999999998909
           }
         ]
       }

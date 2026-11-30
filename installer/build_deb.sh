@@ -12,6 +12,10 @@ cp -r "$ROOT/dist/KatieCAD/." "$PKG/opt/katiecad/"
 ln -s /opt/katiecad/KatieCAD "$PKG/usr/bin/katiecad"
 cp "$ROOT/KatieCAD.png" "$PKG/usr/share/icons/hicolor/256x256/apps/katiecad.png"
 cp "$ROOT/KatieCAD.png" "$PKG/usr/share/pixmaps/katiecad.png"
+mkdir -p "$PKG/usr/share/doc/katiecad"
+cp "$ROOT/THIRD_PARTY_NOTICES.txt" "$PKG/usr/share/doc/katiecad/THIRD_PARTY_NOTICES.txt"
+mkdir -p "$PKG/usr/share/mime/packages"
+cp "$ROOT/installer/katiecad-mime.xml" "$PKG/usr/share/mime/packages/katiecad.xml"
 cat > "$PKG/usr/share/applications/katiecad.desktop" <<DESK
 [Desktop Entry]
 Type=Application
@@ -23,6 +27,7 @@ Icon=katiecad
 Terminal=false
 Categories=Graphics;Engineering;Electronics;
 Keywords=CAD;electrical;schematic;switchgear;DXF;
+MimeType=application/x-katiecad;application/x-katiecad-project;
 StartupWMClass=KatieCAD
 DESK
 # AppStream metadata (software centres show licence, web site and description) and copyright file
@@ -37,9 +42,9 @@ Source: https://github.com/Merecete/KatieCAD
 
 Files: *
 Copyright: 2026 Merecete
-License: MIT
+License: BSD-3-Clause
 COPY
-sed -n '/^Permission is hereby granted/,$p' "$ROOT/LICENSE" | sed -e 's/^$/./' -e 's/^/ /' \
+sed -n '/^Redistribution and use/,$p' "$ROOT/LICENSE" | sed -e 's/^$/./' -e 's/^/ /' \
     >> "$PKG/usr/share/doc/katiecad/copyright"
 SIZE_KB=$(du -sk "$PKG" | cut -f1)        # shown as "installed size" by software centres
 cat > "$PKG/DEBIAN/control" <<CTRL
@@ -51,7 +56,7 @@ Architecture: $ARCH
 Installed-Size: $SIZE_KB
 Maintainer: Merecete <noreply@github.com>
 Homepage: https://github.com/Merecete/KatieCAD
-Description: 2D/3D CAD for electrical engineering (open source, MIT)
+Description: 2D/3D CAD for electrical engineering (open source, BSD-3-Clause)
  KatieCAD is a free and open-source 2D/3D CAD program for electrical
  engineering: switchgear construction, distribution boards and building
  installation.
@@ -59,7 +64,7 @@ Description: 2D/3D CAD for electrical engineering (open source, MIT)
  Wires, devices, cross references, terminals and cables, projects with
  several sheets, a symbol library, automatic documentation (device list,
  terminal plan, cable plan, parts list) and simple 3D modelling of control
- cabinets. Licensed under the MIT license.
+ cabinets. Licensed under the BSD 3-Clause license.
 CTRL
 # refresh the software-centre catalogue after (un)installing, so licence and description show up at once
 for T in postinst postrm; do
@@ -68,6 +73,9 @@ cat > "$PKG/DEBIAN/$T" <<'POST'
 set -e
 if command -v appstreamcli >/dev/null 2>&1; then
   appstreamcli refresh-cache --force >/dev/null 2>&1 || true
+fi
+if command -v update-mime-database >/dev/null 2>&1; then
+  update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 fi
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true

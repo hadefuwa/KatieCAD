@@ -13,6 +13,7 @@ import json
 import os
 import queue
 import socketserver
+import sys
 import threading
 
 from katiecad.electrical.logic import anschlusspunkte
@@ -256,6 +257,10 @@ class _Bruecke:
         root.update()
         try:
             x, y = c.winfo_rootx(), c.winfo_rooty()
+            if getattr(sys.modules.get("tkinter"), "KT_SCHICHT", False):
+                # Kivy layer: root coordinates are relative to the one OS window
+                from kivy.core.window import Window
+                x, y = x + int(Window.left), y + int(Window.top)
             img = ImageGrab.grab(bbox=(x, y, x + c.winfo_width(),
                                        y + c.winfo_height()))
         finally:

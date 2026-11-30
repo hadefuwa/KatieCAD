@@ -638,13 +638,34 @@ def _pin_richtung(pin, kanten):
     return {d[0][2]}
 
 
+PE_NAMEN = ("PE", "PEN")
+PE_LINIENTYP = "Strichlinie (verdeckt)"          # wire to a PE point: dashed
+PEN_LINIENTYP = "Strichpunktlinie (Achse)"       # wire to a PEN point: dash-dot (wins over PE)
+_PE_TYPEN = (PE_LINIENTYP, PEN_LINIENTYP)
+
+
+def _ist_pe(text):
+    """"PE" / "PEN" (any case) -> that name, otherwise None."""
+    t = str(text or "").strip().upper()
+    return t if t in PE_NAMEN else None
+
+
 def _auto_anker(elemente):
     """[(x, y, allowed_directions|None, owner_id, owner, binds_in)]"""
     out = []
+    pe_punkte = {}                       # (x, y) rounded -> "PE" | "PEN" (PEN wins at one point)
+
+    def merke(x, y, name):
+        k = (round(x, 2), round(y, 2))
+        if name == "PEN" or k not in pe_punkte:
+            pe_punkte[k] = name
 
     def sammle(k, besitzer, kanten):
         bid = id(besitzer)
         if isinstance(k, Verbindungspunkt):
+            name = _ist_pe(getattr(k, "wert", "") or getattr(k, "inhalt", ""))
+            if name:
+                merke(k.x, k.y, name)
             out.append((k.x, k.y, _pin_richtung(k, kanten), bid, besitzer))
         elif isinstance(k, Verbindung):
             for (ax, ay, d) in k.anschluesse():
@@ -652,16 +673,25 @@ def _auto_anker(elemente):
         elif isinstance(k, Klemme):
             ox, oy = k.anschluss_oben()
             ux, uy = k.anschluss_unten()
+            name = _ist_pe((getattr(k, "werte", None) or {}).get("NUM", ""))
+            if name:
+                merke(ox, oy, name)
+                merke(ux, uy, name)
             out.append((ox, oy, {90}, bid, besitzer))
             out.append((ux, uy, {270}, bid, besitzer))
         elif isinstance(k, Querverweis):
             # Connection lies on the side facing away from the text
+            name = _ist_pe(getattr(k, "text", ""))
             if k.art == "abgehend":
                 bx, by = k.basis_punkt()
                 out.append((bx, by, {(k.richtung + 180) % 360}, bid, besitzer))
+                if name:
+                    merke(bx, by, name)
             else:
                 sx, sy = k.spitze_punkt()
                 out.append((sx, sy, {k.richtung}, bid, besitzer))
+                if name:
+                    merke(sx, sy, name)
 
     for el in elemente:
         if isinstance(el, BlockReferenz):
@@ -671,6 +701,7 @@ def _auto_anker(elemente):
                 sammle(k, el, kanten)
         else:
             sammle(el, el, None)
+    _auto_anker.pe = pe_punkte
     return out
 
 
@@ -713,6 +744,62 @@ def gewuenschte_leitungen(elemente):
     return soll
 
 
+def _netz_schluessel(x, y):
+    return (round(x, 1), round(y, 1))
+
+
+def pe_linientypen_setzen(elemente, pe):
+    """Whole wire nets: every automatic wire of a net that contains a point labelled PE (pin,
+    terminal number, cross reference) is dashed, with a PEN point dash-dot (PEN wins). Nets are
+    wires joined at their ends and through junctions (dot: all arms; crossing without dot:
+    opposite arms only). Devices do not connect their pins. Other wires of a type set here are
+    taken back. `pe`: {(x, y) rounded to 0.01: "PE" | "PEN"}."""
+    eltern = {}
+
+    def finde(a):
+        eltern.setdefault(a, a)
+        while eltern[a] != a:
+            eltern[a] = eltern[eltern[a]]
+            a = eltern[a]
+        return a
+
+    def verbinde(a, b):
+        ra, rb = finde(a), finde(b)
+        if ra != rb:
+            eltern[ra] = rb
+
+    leitungen = [l for l in elemente if isinstance(l, Leitung)]
+    for l in leitungen:
+        verbinde(_netz_schluessel(l.x1, l.y1), _netz_schluessel(l.x2, l.y2))
+    for v in elemente:
+        if not isinstance(v, Verbindung):
+            continue
+        arme = {d: _netz_schluessel(x, y) for (x, y, d) in v.anschluesse()}
+        if len(arme) == 4 and not v.punkt:
+            for d in (0, 90):
+                if d in arme and d + 180 in arme:
+                    verbinde(arme[d], arme[d + 180])
+        else:
+            ks = list(arme.values())
+            for k in ks[1:]:
+                verbinde(ks[0], k)
+    netz_name = {}
+    for (x, y), name in pe.items():
+        r = finde(_netz_schluessel(x, y))
+        if name == "PEN" or r not in netz_name:
+            netz_name[r] = name
+    for l in leitungen:
+        if not l.auto:
+            continue
+        name = netz_name.get(finde(_netz_schluessel(l.x1, l.y1)))
+        if name == "PEN":
+            l.linientyp = PEN_LINIENTYP
+        elif name == "PE":
+            l.linientyp = PE_LINIENTYP
+        elif l.linientyp in _PE_TYPEN:
+            l.linientyp = "Volllinie (schmal)"
+
+
 def _seg_key(x1, y1, x2, y2):
     a, b = (round(x1, 2), round(y1, 2)), (round(x2, 2), round(y2, 2))
     return (a, b) if a <= b else (b, a)
@@ -728,6 +815,7 @@ def leitungen_automatisch(elemente):
     soll = {}
     for (x1, y1, x2, y2, bes) in gewuenschte_leitungen(elemente):
         soll.setdefault(_seg_key(x1, y1, x2, y2), (x1, y1, x2, y2, bes))
+    pe = dict(getattr(_auto_anker, "pe", {}))         # set by gewuenschte_leitungen just before
     vorhanden = {}
     weg = []
     uebrig = []                                  # do not match exactly
@@ -771,6 +859,7 @@ def leitungen_automatisch(elemente):
             continue
         elemente.append(Leitung(x1, y1, x2, y2, auto=True, layer=E_LINES))
         neu += 1
+    pe_linientypen_setzen(elemente, pe)
     return neu, len(weg), weg
 
 

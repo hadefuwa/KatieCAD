@@ -16,7 +16,8 @@ import struct
 import sys
 
 STANDARD_SCHRIFTEN = ["Arial", "Courier New", "Times New Roman",
-                      "Consolas", "Verdana", "Tahoma", "Segoe UI"]
+                      "Consolas", "Verdana", "Tahoma", "Segoe UI",
+                      "ISO", "ISO kursiv"]   # last two: built-in stroke fonts
 
 MAX_EINBETTEN = 12 * 1024 * 1024        # bigger font files are not embedded (PDF size)
 
@@ -158,8 +159,10 @@ class TTF:
             ng = struct.unpack(">I", d[p + 12:p + 16])[0]
             for g in range(ng):
                 s, e, gid = struct.unpack(">III", d[p + 16 + 12 * g:p + 28 + 12 * g])
-                if e - s > 70000:
+                if e - s > 70000 or s > 0x10FFFF:
                     continue
+                if len(self._cmap) > 400000:            # manipulated font: do not fill the memory
+                    break
                 for c in range(s, e + 1):
                     self._cmap[c] = gid + (c - s)
         else:

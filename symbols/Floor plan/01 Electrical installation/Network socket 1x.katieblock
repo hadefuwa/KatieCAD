@@ -2,7 +2,7 @@
   "format": "katiecad-block",
   "version": 1,
   "block": {
-    "name": "Netzwerksteckdose",
+    "name": "Netzwerksteckdose 1fach",
     "basispunkt": [
       0.0,
       0.0
@@ -74,6 +74,18 @@
         "prompt": "DEVICE",
         "wert": "-X",
         "sichtbar": true
+      },
+      {
+        "typ": "rechteck",
+        "layer": "F-Pieces",
+        "farbe": "#c29bff",
+        "linientyp": "Volllinie (schmal)",
+        "eig_farbe": false,
+        "staerke": 0.35,
+        "x1": -24.999999999989086,
+        "y1": -200.0,
+        "x2": 25.000000000010914,
+        "y2": -225.0
       }
     ],
     "varianten": [
@@ -146,6 +158,18 @@
             "prompt": "DEVICE",
             "wert": "-X",
             "sichtbar": true
+          },
+          {
+            "typ": "rechteck",
+            "layer": "F-Pieces",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": -24.999999999989086,
+            "y1": -200.0,
+            "x2": 25.000000000010914,
+            "y2": -225.0
           }
         ]
       },
@@ -163,6 +187,25 @@
             "y1": 0.0,
             "x2": 0.0,
             "y2": 0.0
+          },
+          {
+            "typ": "attdef",
+            "layer": "Schrift",
+            "farbe": "#d8d0e8",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": true,
+            "staerke": null,
+            "x": 87.5,
+            "y": 20.0,
+            "inhalt": "<DEV>",
+            "hoehe": 100.0,
+            "winkel": 90.0,
+            "schriftart": "Arial",
+            "einfuegepunkt": "mitte_links",
+            "tag": "DEV",
+            "prompt": "DEVICE",
+            "wert": "-X",
+            "sichtbar": true
           },
           {
             "typ": "linie",
@@ -201,23 +244,16 @@
             "y2": 99.99999999998909
           },
           {
-            "typ": "attdef",
-            "layer": "Schrift",
-            "farbe": "#d8d0e8",
+            "typ": "rechteck",
+            "layer": "F-Pieces",
+            "farbe": "#c29bff",
             "linientyp": "Volllinie (schmal)",
-            "eig_farbe": true,
-            "staerke": null,
-            "x": 87.5,
-            "y": 20.0,
-            "inhalt": "<DEV>",
-            "hoehe": 100.0,
-            "winkel": 90.0,
-            "schriftart": "Arial",
-            "einfuegepunkt": "mitte_links",
-            "tag": "DEV",
-            "prompt": "DEVICE",
-            "wert": "-X",
-            "sichtbar": true
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": 200.0,
+            "y1": -24.999999999989086,
+            "x2": 225.0,
+            "y2": 25.000000000010914
           }
         ]
       },
@@ -235,6 +271,25 @@
             "y1": 175.0,
             "x2": 0.0,
             "y2": 0.0
+          },
+          {
+            "typ": "attdef",
+            "layer": "Schrift",
+            "farbe": "#d8d0e8",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": true,
+            "staerke": null,
+            "x": 25.0,
+            "y": 97.5,
+            "inhalt": "<DEV>",
+            "hoehe": 100.0,
+            "winkel": 0.0,
+            "schriftart": "Arial",
+            "einfuegepunkt": "mitte_links",
+            "tag": "DEV",
+            "prompt": "DEVICE",
+            "wert": "-X",
+            "sichtbar": true
           },
           {
             "typ": "linie",
@@ -273,23 +328,16 @@
             "y2": 270.0
           },
           {
-            "typ": "attdef",
-            "layer": "Schrift",
-            "farbe": "#d8d0e8",
+            "typ": "rechteck",
+            "layer": "F-Pieces",
+            "farbe": "#c29bff",
             "linientyp": "Volllinie (schmal)",
-            "eig_farbe": true,
-            "staerke": null,
-            "x": 25.0,
-            "y": 97.5,
-            "inhalt": "<DEV>",
-            "hoehe": 100.0,
-            "winkel": 0.0,
-            "schriftart": "Arial",
-            "einfuegepunkt": "mitte_links",
-            "tag": "DEV",
-            "prompt": "DEVICE",
-            "wert": "-X",
-            "sichtbar": true
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": 24.999999999989086,
+            "y1": 200.0,
+            "x2": -25.000000000010914,
+            "y2": 225.0
           }
         ]
       },
@@ -307,6 +355,25 @@
             "y1": 0.0,
             "x2": 0.0,
             "y2": 0.0
+          },
+          {
+            "typ": "attdef",
+            "layer": "Schrift",
+            "farbe": "#d8d0e8",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": true,
+            "staerke": null,
+            "x": -87.5,
+            "y": 20.0,
+            "inhalt": "<DEV>",
+            "hoehe": 100.0,
+            "winkel": 90.0,
+            "schriftart": "Arial",
+            "einfuegepunkt": "mitte_links",
+            "tag": "DEV",
+            "prompt": "DEVICE",
+            "wert": "-X",
+            "sichtbar": true
           },
           {
             "typ": "linie",
@@ -345,23 +412,16 @@
             "y2": -99.99999999998909
           },
           {
-            "typ": "attdef",
-            "layer": "Schrift",
-            "farbe": "#d8d0e8",
+            "typ": "rechteck",
+            "layer": "F-Pieces",
+            "farbe": "#c29bff",
             "linientyp": "Volllinie (schmal)",
-            "eig_farbe": true,
-            "staerke": null,
-            "x": -87.5,
-            "y": 20.0,
-            "inhalt": "<DEV>",
-            "hoehe": 100.0,
-            "winkel": 90.0,
-            "schriftart": "Arial",
-            "einfuegepunkt": "mitte_links",
-            "tag": "DEV",
-            "prompt": "DEVICE",
-            "wert": "-X",
-            "sichtbar": true
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": -200.0,
+            "y1": 24.999999999989086,
+            "x2": -225.0,
+            "y2": -25.000000000010914
           }
         ]
       }

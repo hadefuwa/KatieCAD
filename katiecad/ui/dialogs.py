@@ -20,7 +20,7 @@ from katiecad.ui import meldung as messagebox
 from katiecad.common.i18n import tr, SPRACHE
 from katiecad.electrical import suchen as SU
 from katiecad.model.core import (
-    FARBEN, ZEICHNUNGSFORMATE, LINIENTYPEN, LINIENSTAERKEN,
+    FARBEN, ZEICHNUNGSFORMATE, LINIENTYPEN, LINIENSTAERKEN, DECKE_VORGABE, TREPPE_ARTEN, TREPPE_BAUWEISEN, TREPPE_GELAENDER,
     SCHRIFTARTEN, MASSSTAEBE, BEM_RICHTUNGEN,
     schrift_fett, schrift_name, schrift_setzen,
     Layer, Text, Linie, Kreis, Bogen, Rechteck, Polylinie,
@@ -94,33 +94,61 @@ def _modal(dlg):
 
 
 # ============================================================
-# MIT licence text (for the separate licence window)
+# Licence text (for the separate licence window)
 # ============================================================
-MIT_LICENSE_TEXT = """MIT License
+LICENSE_TEXT = """BSD 3-Clause License
 
 Copyright (c) 2026 Merecete
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE."""
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE."""
+
+
+THIRD_PARTY_TEXT = """THIRD-PARTY SOFTWARE
+
+The ready-to-use KatieCAD packages also contain the following open-source components.
+Each one stays under its own license. The full license texts are in the "licenses" folder
+next to the program (exact versions: licenses/VERSIONS.txt) and the overview is in the file
+THIRD_PARTY_NOTICES.txt.
+
+  Python        PSF License
+  Tcl/Tk        Tcl/Tk License (BSD-style)
+  ezdxf         MIT
+  ezdwg         MIT
+  NumPy, fonttools, pyparsing, typing_extensions (needed by ezdxf)
+  Pillow        MIT-CMU (+ the libraries inside it)
+  pypdf         BSD-3-Clause
+  Kivy          MIT (+ SDL2: zlib, GLEW: Modified BSD / MIT, ANGLE: BSD-3-Clause)
+  PyInstaller   GPL-2.0 with bootloader exception (no obligations for the packaged program)
+
+LibreDWG (GPL-3.0-or-later) is NOT part of KatieCAD; if it is installed separately, KatieCAD
+can use its dwg2dxf program as an optional fallback for reading DWG files."""
 
 
 def zeige_lizenz_fenster(parent):
-    """Shows the MIT licence in a separate, scrollable window."""
+    """Shows the licence in a separate, scrollable window."""
     alt = getattr(zeige_lizenz_fenster, "_fenster", None)
     try:
         if alt is not None and alt.winfo_exists():       # only one at a time
@@ -145,7 +173,7 @@ def zeige_lizenz_fenster(parent):
 
     header = tk.Frame(win, bg=FARBEN["bg_mittel"], padx=20, pady=14)
     header.pack(side="top", fill="x")
-    tk.Label(header, text="MIT LICENSE",
+    tk.Label(header, text="BSD 3-CLAUSE LICENSE  +  THIRD-PARTY SOFTWARE",
              font=("Helvetica", 12, "bold"),
              bg=FARBEN["bg_mittel"], fg=FARBEN["cyan"]).pack(anchor="w")
 
@@ -173,7 +201,7 @@ def zeige_lizenz_fenster(parent):
     sb.pack(side="right", fill="y")
     txt.config(yscrollcommand=sb.set)
 
-    txt.insert("1.0", MIT_LICENSE_TEXT)
+    txt.insert("1.0", LICENSE_TEXT + "\n\n" + "-" * 60 + "\n\n" + THIRD_PARTY_TEXT)
     txt.config(state="disabled")
 
     win.bind("<Escape>", lambda e: win.destroy())
@@ -216,6 +244,131 @@ class _LayoutNameDialog(tk.Toplevel):
 
     def _ok(self):
         self.result = self.name_var.get().strip()
+        self.destroy()
+
+
+class XrefDialog(tk.Toplevel):
+    """XREF: all external references of the drawing (not modal - the drawing stays usable).
+    Add, switch on / off, update, change path, remove."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app = app
+        self._refs = {}
+        self.title(tr("dlg.xref.titel"))
+        self.geometry("760x380")
+        self.transient(parent)
+        self.configure(bg=FARBEN["bg_mittel"])
+        ttk.Label(self, text=tr("dlg.xref.titel"), style="Title.TLabel").pack(pady=(8, 2))
+        ttk.Label(self, text=tr("dlg.xref.hinweis"), wraplength=720,
+                  justify=tk.LEFT).pack(anchor=tk.W, padx=10, pady=(0, 6))
+        cols = ("name", "an", "status", "datei")
+        self.tree = ttk.Treeview(self, columns=cols, show="headings", height=9,
+                                 selectmode="extended")
+        for c, w, t in (("name", 150, "dlg.xref.name"), ("an", 60, "dlg.xref.sichtbar"),
+                        ("status", 120, "dlg.xref.status"), ("datei", 400, "dlg.xref.datei")):
+            self.tree.heading(c, text=tr(t))
+            self.tree.column(c, width=w, anchor=tk.CENTER if c == "an" else tk.W)
+        self.tree.pack(fill=tk.BOTH, expand=True, padx=8)
+        self.tree.bind("<Double-1>", lambda e: self.umschalten())
+        self.leer = ttk.Label(self, text="")
+        self.leer.pack(pady=2)
+        bf = ttk.Frame(self)
+        bf.pack(fill=tk.X, padx=8, pady=6)
+        for key, cmd in (("dlg.xref.hinzufuegen", self.hinzufuegen),
+                         ("dlg.xref.umschalten", self.umschalten),
+                         ("dlg.xref.aktualisieren", self.aktualisieren_dateien),
+                         ("dlg.xref.pfad", self.pfad),
+                         ("dlg.xref.entfernen", self.entfernen)):
+            ttk.Button(bf, text=tr(key), command=cmd).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bf, text=tr("dlg.schliessen"), command=self.destroy).pack(side=tk.RIGHT, padx=2)
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.aktualisieren()
+
+    def aktualisieren(self):
+        """Fills the list again (keeps the selection)."""
+        auswahl = {id(self._refs.get(i)) for i in self.tree.selection()}
+        self.tree.delete(*self.tree.get_children())
+        self._refs = {}
+        for i, r in enumerate(self.app.xref_liste()):
+            if not r.sichtbar:
+                status = tr("dlg.xref.status.aus")
+            elif r.fehler == "fehlt":
+                status = tr("dlg.xref.status.fehlt")
+            elif r.fehler == "blockiert":
+                status = tr("dlg.xref.status.blockiert")
+            elif r.fehler == "zu tief":
+                status = tr("dlg.xref.status.zutief")
+            elif r.fehler:
+                status = tr("dlg.xref.status.fehler")
+            else:
+                status = tr("dlg.xref.status.ok")
+            iid = f"x{i}"
+            self._refs[iid] = r
+            self.tree.insert("", tk.END, iid=iid, values=(
+                r.xname, "\u2714" if r.sichtbar else "\u2013", status, r.abs_pfad()))
+            if id(r) in auswahl:
+                self.tree.selection_add(iid)
+        self.leer.config(text="" if self._refs else tr("dlg.xref.leer"))
+
+    def _gewaehlt(self):
+        return [self._refs[i] for i in self.tree.selection() if i in self._refs]
+
+    def hinzufuegen(self):
+        self.app.xref_hinzufuegen()
+
+    def umschalten(self):
+        refs = self._gewaehlt()
+        if refs:
+            self.app.xref_umschalten(refs)
+            self.aktualisieren()
+
+    def aktualisieren_dateien(self):
+        refs = self._gewaehlt() or None
+        self.app.xref_neu_laden(refs)
+        self.aktualisieren()
+
+    def pfad(self):
+        refs = self._gewaehlt()
+        if len(refs) == 1:
+            self.app.xref_pfad_aendern(refs[0])
+            self.aktualisieren()
+
+    def entfernen(self):
+        refs = self._gewaehlt()
+        if refs:
+            self.app.xref_entfernen(refs)
+            self.aktualisieren()
+
+
+class ImportZielDialog(tk.Toplevel):
+    """Asks where an imported DXF / DWG goes. result = "neu" | "einfuegen" | None."""
+
+    def __init__(self, parent, dateiname):
+        super().__init__(parent)
+        self.result = None
+        self.title(tr("dlg.importziel.titel"))
+        self.transient(parent)
+        _modal(self)
+        self.configure(bg=FARBEN["bg_mittel"])
+        f = ttk.Frame(self, padding=14)
+        f.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(f, text=tr("dlg.importziel.frage", name=dateiname),
+                  wraplength=380, justify=tk.LEFT).pack(anchor=tk.W, pady=(0, 10))
+        bf = ttk.Frame(f)
+        bf.pack(fill=tk.X)
+        b1 = ttk.Button(bf, text=tr("dlg.importziel.neu"), command=lambda: self._waehle("neu"))
+        b1.pack(side=tk.LEFT, padx=4)
+        ttk.Button(bf, text=tr("dlg.importziel.einfuegen"),
+                   command=lambda: self._waehle("einfuegen")).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bf, text=tr("dlg.abbrechen"), command=self.destroy).pack(side=tk.LEFT, padx=4)
+        b1.focus_set()
+        self.bind("<Return>", lambda e: self._waehle("neu"))
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.wait_window(self)
+
+    def _waehle(self, was):
+        self.result = was
         self.destroy()
 
 
@@ -271,14 +424,23 @@ def _zahl(var, minimum=0.0, strikt=False):
     return v
 
 
+def _etage_zahl(var):
+    """Storey number from an entry field (whole number >= 0) or None."""
+    try:
+        v = int(float(var.get().strip().replace(",", ".")))
+    except ValueError:
+        return None
+    return v if 0 <= v <= 15 else None
+
+
 class WandDialog(tk.Toplevel):
     """Wall: thickness, position of the drawn line and hatch.
-    result = {"dicke", "ausrichtung", "schraffur", "schraffur_abstand"} or None."""
+    result = {"dicke", "ausrichtung", "schraffur", "schraffur_abstand", "hoehe"} or None."""
     AUSR = ("mitte", "links", "rechts")
     SCHR = ("", "schraeg", "kreuz", "voll")
 
     def __init__(self, parent, dicke=240.0, ausrichtung="mitte", laenge=None,
-                 schraffur="", schraffur_abstand=180.0):
+                 schraffur="", schraffur_abstand=180.0, hoehe=2500.0, etage=0):
         super().__init__(parent)
         self.result = None
         self.title(tr("dlg.wand.titel" if laenge is not None else "dlg.wand.titel_vorgabe"))
@@ -306,13 +468,20 @@ class WandDialog(tk.Toplevel):
         ttk.Label(f, text=tr("dlg.wand.schr_abstand")).grid(row=3, column=0, sticky=tk.W, pady=4)
         self.abst_var = tk.StringVar(value=f"{schraffur_abstand:g}")
         ttk.Entry(f, textvariable=self.abst_var, width=10).grid(row=3, column=1, sticky=tk.W, padx=8)
+        ttk.Label(f, text=tr("dlg.wand.hoehe")).grid(row=4, column=0, sticky=tk.W, pady=4)
+        self.hoehe_var = tk.StringVar(value=f"{hoehe:g}")
+        ttk.Entry(f, textvariable=self.hoehe_var, width=10).grid(row=4, column=1, sticky=tk.W, padx=8)
+        ttk.Label(f, text=tr("dlg.etage")).grid(row=5, column=0, sticky=tk.W, pady=4)
+        self.etage_var = tk.StringVar(value=str(int(etage)))
+        ttk.Entry(f, textvariable=self.etage_var, width=10).grid(row=5, column=1, sticky=tk.W, padx=8)
         if laenge is not None:
             ttk.Label(f, text=tr("dlg.wand.laenge", wert=f"{laenge:.0f}"),
-                      style="Hint.TLabel").grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=2)
-        ttk.Label(f, text=tr("dlg.wand.hinweis"), style="Hint.TLabel", wraplength=400,
-                  justify=tk.LEFT).grid(row=5, column=0, columnspan=2, sticky=tk.W, pady=(8, 2))
+                      style="Hint.TLabel").grid(row=6, column=0, columnspan=2, sticky=tk.W, pady=2)
+        ttk.Label(f, text=tr("dlg.wand.hinweis") + " " + tr("dlg.etage.hinweis"), style="Hint.TLabel",
+                  wraplength=400, justify=tk.LEFT).grid(row=7, column=0, columnspan=2, sticky=tk.W,
+                                                        pady=(8, 2))
         bf = ttk.Frame(f)
-        bf.grid(row=6, column=0, columnspan=2, pady=(10, 0))
+        bf.grid(row=8, column=0, columnspan=2, pady=(10, 0))
         ttk.Button(bf, text=tr("dlg.ok"), command=self._ok).pack(side=tk.LEFT, padx=4)
         ttk.Button(bf, text=tr("dlg.abbrechen"), command=self.destroy).pack(side=tk.LEFT, padx=4)
         self.bind("<Return>", lambda ev: self._ok())
@@ -322,7 +491,9 @@ class WandDialog(tk.Toplevel):
     def _ok(self):
         dicke = _zahl(self.dicke_var, 0.0, True)
         abst = _zahl(self.abst_var, 4.0)
-        if dicke is None or abst is None:
+        hoehe = _zahl(self.hoehe_var, 0.0, True)
+        etage = _etage_zahl(self.etage_var)
+        if dicke is None or abst is None or hoehe is None or etage is None:
             messagebox.showwarning(tr("dlg.wand.titel"), tr("dlg.wand.zahl"), parent=self)
             return
         wahl = self.ausr_var.get()
@@ -330,6 +501,83 @@ class WandDialog(tk.Toplevel):
         sw = self.schr_var.get()
         schr = next((a for a in self.SCHR if tr("dlg.wand.schr." + (a or "keine")) == sw), "")
         self.result = {"dicke": dicke, "ausrichtung": ausr, "schraffur": schr,
+                       "schraffur_abstand": abst, "hoehe": hoehe, "etage": etage}
+        self.destroy()
+
+
+class KanalDialog(tk.Toplevel):
+    """Cable duct: width (and height in 3D), position of the drawn line and hatch.
+    result = {"breite", "hoehe", "ausrichtung", "schraffur", "schraffur_abstand"} or None.
+    nur_schraffur: fittings - size fields locked, only the hatch can be changed."""
+
+    AUSR = ("mitte", "links", "rechts")
+    SCHR = ("", "schraeg", "kreuz", "voll")
+
+    def __init__(self, parent, breite=60.0, hoehe=40.0, mit_hoehe=False, laenge=None, titel=None,
+                 ausrichtung=None, schraffur="", schraffur_abstand=20.0, nur_schraffur=False):
+        super().__init__(parent)
+        self.result = None
+        self._hoehe0 = hoehe
+        self.title(titel or tr("dlg.kanal.titel_vorgabe"))
+        self.transient(parent)
+        _modal(self)
+        self.configure(bg=FARBEN["bg_mittel"])
+        f = ttk.Frame(self, padding=14)
+        f.pack(fill=tk.BOTH, expand=True)
+        zustand = "disabled" if nur_schraffur else "normal"
+        ttk.Label(f, text=tr("dlg.kanal.breite")).grid(row=0, column=0, sticky=tk.W, pady=4)
+        self.breite_var = tk.StringVar(value=f"{breite:g}")
+        e = ttk.Entry(f, textvariable=self.breite_var, width=10, state=zustand)
+        e.grid(row=0, column=1, sticky=tk.W, padx=8)
+        if not nur_schraffur:
+            e.focus_set()
+            e.select_range(0, tk.END)
+        self.hoehe_var = tk.StringVar(value=f"{hoehe:g}")
+        self._mit_hoehe = mit_hoehe
+        if mit_hoehe:
+            ttk.Label(f, text=tr("dlg.kanal.hoehe")).grid(row=1, column=0, sticky=tk.W, pady=4)
+            ttk.Entry(f, textvariable=self.hoehe_var, width=10, state=zustand
+                      ).grid(row=1, column=1, sticky=tk.W, padx=8)
+        self._ausr = ausrichtung
+        self.ausr_var = tk.StringVar(value=tr("dlg.kanal.ausr." + (ausrichtung or "mitte")))
+        if ausrichtung is not None:
+            ttk.Label(f, text=tr("dlg.kanal.ausrichtung")).grid(row=2, column=0, sticky=tk.W, pady=4)
+            ttk.Combobox(f, textvariable=self.ausr_var, state="readonly", width=34,
+                         values=[tr("dlg.kanal.ausr." + a) for a in self.AUSR]
+                         ).grid(row=2, column=1, sticky=tk.W, padx=8)
+        ttk.Label(f, text=tr("dlg.wand.schraffur")).grid(row=3, column=0, sticky=tk.W, pady=4)
+        self.schr_var = tk.StringVar(value=tr("dlg.wand.schr." + (schraffur or "keine")))
+        ttk.Combobox(f, textvariable=self.schr_var, state="readonly", width=34,
+                     values=[tr("dlg.wand.schr." + (a or "keine")) for a in self.SCHR]
+                     ).grid(row=3, column=1, sticky=tk.W, padx=8)
+        ttk.Label(f, text=tr("dlg.wand.schr_abstand")).grid(row=4, column=0, sticky=tk.W, pady=4)
+        self.abst_var = tk.StringVar(value=f"{schraffur_abstand:g}")
+        ttk.Entry(f, textvariable=self.abst_var, width=10).grid(row=4, column=1, sticky=tk.W, padx=8)
+        if laenge is not None:
+            ttk.Label(f, text=tr("dlg.kanal.laenge", wert=f"{laenge:.0f}"),
+                      style="Hint.TLabel").grid(row=5, column=0, columnspan=2, sticky=tk.W, pady=2)
+        ttk.Label(f, text=tr("dlg.kanal.hinweis"), style="Hint.TLabel", wraplength=380,
+                  justify=tk.LEFT).grid(row=6, column=0, columnspan=2, sticky=tk.W, pady=(8, 2))
+        bf = ttk.Frame(f)
+        bf.grid(row=7, column=0, columnspan=2, pady=(10, 0))
+        ttk.Button(bf, text=tr("dlg.ok"), command=self._ok).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bf, text=tr("dlg.abbrechen"), command=self.destroy).pack(side=tk.LEFT, padx=4)
+        self.bind("<Return>", lambda ev: self._ok())
+        self.bind("<Escape>", lambda ev: self.destroy())
+        self.wait_window(self)
+
+    def _ok(self):
+        b = _zahl(self.breite_var, 0.0, True)
+        h = _zahl(self.hoehe_var, 0.0, True) if self._mit_hoehe else self._hoehe0
+        abst = _zahl(self.abst_var, 0.5)
+        if b is None or h is None or abst is None:
+            messagebox.showwarning(tr("dlg.kanal.titel_vorgabe"), tr("dlg.wand.zahl"), parent=self)
+            return
+        wahl = self.ausr_var.get()
+        ausr = next((a for a in self.AUSR if tr("dlg.kanal.ausr." + a) == wahl), "mitte")
+        sw = self.schr_var.get()
+        schr = next((a for a in self.SCHR if tr("dlg.wand.schr." + (a or "keine")) == sw), "")
+        self.result = {"breite": b, "hoehe": h, "ausrichtung": ausr, "schraffur": schr,
                        "schraffur_abstand": abst}
         self.destroy()
 
@@ -359,7 +607,7 @@ class OeffnungDialog(tk.Toplevel):
             cb.bind("<<ComboboxSelected>>", lambda ev: self._modell_gewechselt())
             r += 1
         felder = [("breite", el.breite), ("hoehe", el.hoehe)]
-        if el.art == "fenster":
+        if el.art in ("fenster", "durchbruch"):
             felder.append(("bruestung", el.bruestung))
         self.vars = {}
         for k, v in felder:
@@ -372,6 +620,10 @@ class OeffnungDialog(tk.Toplevel):
                 e.focus_set()
                 e.select_range(0, tk.END)
             r += 1
+        ttk.Label(f, text=tr("dlg.etage")).grid(row=r, column=0, sticky=tk.W, pady=4)
+        self.etage_var = tk.StringVar(value=str(int(getattr(el, "etage", 0))))
+        ttk.Entry(f, textvariable=self.etage_var, width=10).grid(row=r, column=1, sticky=tk.W, padx=8)
+        r += 1
         self.spiegeln_var = tk.BooleanVar(value=el.spiegeln)
         self.umkehren_var = tk.BooleanVar(value=el.umkehren)
         self.anteil_var = tk.StringVar(value=f"{getattr(el, 'anteil', 0.67) * 100:g}")
@@ -424,6 +676,10 @@ class OeffnungDialog(tk.Toplevel):
                                        parent=self)
                 return
             res[k] = v
+        res["etage"] = _etage_zahl(self.etage_var)
+        if res["etage"] is None:
+            messagebox.showwarning(tr("dlg.wand.titel_" + self._art), tr("dlg.wand.zahl"), parent=self)
+            return
         if self._art == "tuer":
             res["spiegeln"] = bool(self.spiegeln_var.get())
             res["umkehren"] = bool(self.umkehren_var.get())
@@ -2679,6 +2935,12 @@ class DokumentationDialog(tk.Toplevel):
         if namen:
             self.cb.current(idx)
 
+        ttk.Label(f, text=tr("dlg.doku.schrift"), style="Title.TLabel").pack(
+            anchor=tk.W, pady=(12, 2))
+        self.v_schrift = tk.StringVar(value=schrift_name(einst.get("schrift") or "Arial"))
+        ttk.Combobox(f, textvariable=self.v_schrift, values=list(SCHRIFTARTEN),
+                     state="readonly", width=40).pack(anchor=tk.W, padx=10)
+
         ttk.Label(f, text=tr("dlg.doku.format"), style="Title.TLabel").pack(
             anchor=tk.W, pady=(12, 2))
         ff = ttk.Frame(f)
@@ -2714,6 +2976,7 @@ class DokumentationDialog(tk.Toplevel):
             "klemmen_geraete": bool(self.v_klg.get()),
             "einpolig_auswerten": bool(self.v_ep.get()),
             "format": self.v_format.get(),
+            "schrift": self.v_schrift.get() or "Arial",
         }
         self.destroy()
 
@@ -2891,87 +3154,19 @@ def oeffne_im_dateimanager(pfad):
         if sys.platform.startswith("win"):
             os.startfile(pfad)
         elif sys.platform == "darwin":
-            subprocess.Popen(["open", pfad])
+            subprocess.Popen(["open", os.path.abspath(pfad)])
         else:
-            subprocess.Popen(["xdg-open", pfad])
+            subprocess.Popen(["xdg-open", os.path.abspath(pfad)])
     except Exception as e:
         print(f"[KatieCAD] Dateimanager: {e}")
 
 
-class BlockBrowserDialog(tk.Toplevel):
-    """Browses folders with block files (*.katieblock), shows a
-    preview and inserts the chosen block.
-
-    wurzeln: [(display_name, folder_path)]
-    lader:   function path -> BlockDefinition (raises on errors)
-    result:  path of the chosen file or None
-    wurzeln: after closing also contains the added folders"""
-
-    def __init__(self, parent, wurzeln, lader, start=None):
-        super().__init__(parent)
-        self.result = None
-        self.wurzeln = list(wurzeln)
-        self._lader = lader
-        self._dateien = {}
-        self.title(tr("dlg.bb.titel"))
-        self.geometry("980x560")
-        self.transient(parent)
-        _modal(self)
-        self.configure(bg=FARBEN["bg_mittel"])
-
-        f = ttk.Frame(self, padding=10)
-        f.pack(fill=tk.BOTH, expand=True)
-        f.columnconfigure(1, weight=1)
-        f.rowconfigure(1, weight=1)
-
-        ttk.Label(f, text=tr("dlg.bb.ordner"), style="Title.TLabel").grid(row=0, column=0, sticky=tk.W)
-        ttk.Label(f, text=tr("dlg.bb.dateien"), style="Title.TLabel").grid(row=0, column=1, sticky=tk.W, padx=8)
-        ttk.Label(f, text=tr("dlg.bb.vorschau"), style="Title.TLabel").grid(row=0, column=2, sticky=tk.W)
-
-        self.baum = ttk.Treeview(f, show="tree", selectmode="browse", height=18)
-        self.baum.grid(row=1, column=0, sticky="ns")
-        self.baum.column("#0", width=230)
-        self.baum.bind("<<TreeviewSelect>>", lambda e: self._ordner_gewaehlt())
-
-        self.liste = ttk.Treeview(f, columns=("name", "datum"), show="headings",
-                                  selectmode="browse", height=18)
-        self.liste.heading("name", text=tr("dlg.block.auswahl.name"))
-        self.liste.heading("datum", text="")
-        self.liste.column("name", width=240, anchor=tk.W)
-        self.liste.column("datum", width=110, anchor=tk.CENTER)
-        self.liste.grid(row=1, column=1, sticky="nsew", padx=8)
-        self.liste.bind("<<TreeviewSelect>>", lambda e: self._datei_gewaehlt())
-        self.liste.bind("<Double-Button-1>", lambda e: self._einfuegen())
-
-        rf = ttk.Frame(f)
-        rf.grid(row=1, column=2, sticky="n")
-        self.vorschau = tk.Canvas(rf, width=320, height=300, highlightthickness=1)
-        self.vorschau.pack()
-        self.info = ttk.Label(rf, text="", style="Hint.TLabel", wraplength=320,
-                              justify=tk.LEFT)
-        self.info.pack(anchor=tk.W, pady=(6, 0))
-
-        ttk.Label(f, text=tr("dlg.bb.hinweis"), style="Hint.TLabel",
-                  wraplength=900, justify=tk.LEFT).grid(
-            row=2, column=0, columnspan=3, sticky=tk.W, pady=(8, 4))
-
-        bf = ttk.Frame(f)
-        bf.grid(row=3, column=0, columnspan=3, sticky=tk.EW, pady=(4, 0))
-        self.btn_ein = ttk.Button(bf, text=tr("dlg.bb.einfuegen"), command=self._einfuegen)
-        self.btn_ein.pack(side=tk.LEFT, padx=3)
-        ttk.Button(bf, text=tr("dlg.bb.neuer_ordner"), command=self._neuer_ordner).pack(side=tk.LEFT, padx=3)
-        ttk.Button(bf, text=tr("dlg.bb.ordner_hinzu"), command=self._ordner_hinzu).pack(side=tk.LEFT, padx=3)
-        ttk.Button(bf, text=tr("dlg.bb.dateimanager"), command=self._dateimanager).pack(side=tk.LEFT, padx=3)
-        self.btn_del = ttk.Button(bf, text=tr("dlg.bb.loeschen"), command=self._loeschen)
-        self.btn_del.pack(side=tk.LEFT, padx=3)
-        ttk.Button(bf, text=tr("dlg.bb.schliessen"), command=self.destroy).pack(side=tk.RIGHT, padx=3)
-
-        self._baum_aufbauen(start)
-        self.bind("<Escape>", lambda e: self.destroy())
-        self.bind("<Return>", lambda e: self._einfuegen())
-        self._knoepfe()
-        _zentrieren(self, parent)
-        self.wait_window(self)
+class BlockBrowserBasis:
+    """Folder tree, block list and preview of the block browser - shared by the dialog
+    (BlockBrowserDialog) and the docked bar (ui/blockleiste.py). The using class builds the
+    widgets self.baum (folders), self.liste (blocks), self.vorschau (canvas), self.info
+    (label), self.btn_ein / self.btn_del (may be None) and sets self.wurzeln, self._lader and
+    self._dateien; it provides _einfuegen()."""
 
     # Folder tree
     def _baum_aufbauen(self, auswahl=None):
@@ -3031,6 +3226,10 @@ class BlockBrowserDialog(tk.Toplevel):
         sel = self.liste.selection()
         return self._dateien.get(sel[0]) if sel else None
 
+    def _vorschau_groesse(self):
+        """Size (width, height) the preview is drawn for."""
+        return 320, 300
+
     def _datei_gewaehlt(self):
         from katiecad.model.blocks import vorschau_geometrie
         pf = self._datei()
@@ -3044,7 +3243,7 @@ class BlockBrowserDialog(tk.Toplevel):
             zeichne_block_vorschau(self.vorschau, None)
             self.info.config(text=tr("dlg.bb.fehler", fehler=e))
             return
-        zeichne_block_vorschau(self.vorschau, geom)
+        zeichne_block_vorschau(self.vorschau, geom, *self._vorschau_groesse())
         bb = geom["bbox"] or (0, 0, 0, 0)
         text = tr("dlg.bb.info", n=len(d.elemente), b=round(bb[2] - bb[0], 1),
                   h=round(bb[3] - bb[1], 1))
@@ -3058,16 +3257,9 @@ class BlockBrowserDialog(tk.Toplevel):
 
     def _knoepfe(self):
         st = ["!disabled"] if self._datei() else ["disabled"]
-        self.btn_ein.state(st)
-        self.btn_del.state(st)
-
-    # Actions
-    def _einfuegen(self):
-        pf = self._datei()
-        if not pf:
-            return
-        self.result = pf
-        self.destroy()
+        for b in (self.btn_ein, getattr(self, "btn_del", None)):
+            if b is not None:
+                b.state(st)
 
     def _neuer_ordner(self):
         o = self._ordner()
@@ -3115,6 +3307,99 @@ class BlockBrowserDialog(tk.Toplevel):
             messagebox.showerror(tr("dlg.bb.titel"), str(e), parent=self)
             return
         self._ordner_gewaehlt()
+
+
+class BlockBrowserDialog(BlockBrowserBasis, tk.Toplevel):
+    """Browses folders with block files (*.katieblock), shows a
+    preview and inserts the chosen block.
+
+    wurzeln: [(display_name, folder_path)]
+    lader:   function path -> BlockDefinition (raises on errors)
+    result:  path of the chosen file or None
+    wurzeln: after closing also contains the added folders
+    andockbar: shows the button "Dock as bar"; it closes the dialog with self.angedockt
+               True (the caller then shows the docked bar, ui/blockleiste.py)"""
+
+    def __init__(self, parent, wurzeln, lader, start=None, andockbar=False):
+        super().__init__(parent)
+        self.result = None
+        self.angedockt = False
+        self.wurzeln = list(wurzeln)
+        self._lader = lader
+        self._dateien = {}
+        self.title(tr("dlg.bb.titel"))
+        self.geometry("980x560")
+        self.transient(parent)
+        _modal(self)
+        self.configure(bg=FARBEN["bg_mittel"])
+
+        f = ttk.Frame(self, padding=10)
+        f.pack(fill=tk.BOTH, expand=True)
+        f.columnconfigure(1, weight=1)
+        f.rowconfigure(1, weight=1)
+
+        ttk.Label(f, text=tr("dlg.bb.ordner"), style="Title.TLabel").grid(row=0, column=0, sticky=tk.W)
+        ttk.Label(f, text=tr("dlg.bb.dateien"), style="Title.TLabel").grid(row=0, column=1, sticky=tk.W, padx=8)
+        ttk.Label(f, text=tr("dlg.bb.vorschau"), style="Title.TLabel").grid(row=0, column=2, sticky=tk.W)
+
+        self.baum = ttk.Treeview(f, show="tree", selectmode="browse", height=18)
+        self.baum.grid(row=1, column=0, sticky="ns")
+        self.baum.column("#0", width=230)
+        self.baum.bind("<<TreeviewSelect>>", lambda e: self._ordner_gewaehlt())
+
+        self.liste = ttk.Treeview(f, columns=("name", "datum"), show="headings",
+                                  selectmode="browse", height=18)
+        self.liste.heading("name", text=tr("dlg.block.auswahl.name"))
+        self.liste.heading("datum", text="")
+        self.liste.column("name", width=240, anchor=tk.W)
+        self.liste.column("datum", width=110, anchor=tk.CENTER)
+        self.liste.grid(row=1, column=1, sticky="nsew", padx=8)
+        self.liste.bind("<<TreeviewSelect>>", lambda e: self._datei_gewaehlt())
+        self.liste.bind("<Double-Button-1>", lambda e: self._einfuegen())
+
+        rf = ttk.Frame(f)
+        rf.grid(row=1, column=2, sticky="n")
+        self.vorschau = tk.Canvas(rf, width=320, height=300, highlightthickness=1)
+        self.vorschau.pack()
+        self.info = ttk.Label(rf, text="", style="Hint.TLabel", wraplength=320,
+                              justify=tk.LEFT)
+        self.info.pack(anchor=tk.W, pady=(6, 0))
+
+        ttk.Label(f, text=tr("dlg.bb.hinweis"), style="Hint.TLabel",
+                  wraplength=900, justify=tk.LEFT).grid(
+            row=2, column=0, columnspan=3, sticky=tk.W, pady=(8, 4))
+
+        bf = ttk.Frame(f)
+        bf.grid(row=3, column=0, columnspan=3, sticky=tk.EW, pady=(4, 0))
+        self.btn_ein = ttk.Button(bf, text=tr("dlg.bb.einfuegen"), command=self._einfuegen)
+        self.btn_ein.pack(side=tk.LEFT, padx=3)
+        ttk.Button(bf, text=tr("dlg.bb.neuer_ordner"), command=self._neuer_ordner).pack(side=tk.LEFT, padx=3)
+        ttk.Button(bf, text=tr("dlg.bb.ordner_hinzu"), command=self._ordner_hinzu).pack(side=tk.LEFT, padx=3)
+        ttk.Button(bf, text=tr("dlg.bb.dateimanager"), command=self._dateimanager).pack(side=tk.LEFT, padx=3)
+        self.btn_del = ttk.Button(bf, text=tr("dlg.bb.loeschen"), command=self._loeschen)
+        self.btn_del.pack(side=tk.LEFT, padx=3)
+        ttk.Button(bf, text=tr("dlg.bb.schliessen"), command=self.destroy).pack(side=tk.RIGHT, padx=3)
+        if andockbar:
+            def andocken_jetzt():
+                self.angedockt = True
+                self.destroy()
+            ttk.Button(bf, text=tr("dlg.bb.andocken"), command=andocken_jetzt).pack(
+                side=tk.RIGHT, padx=3)
+
+        self._baum_aufbauen(start)
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.bind("<Return>", lambda e: self._einfuegen())
+        self._knoepfe()
+        _zentrieren(self, parent)
+        self.wait_window(self)
+
+    # Actions
+    def _einfuegen(self):
+        pf = self._datei()
+        if not pf:
+            return
+        self.result = pf
+        self.destroy()
 
 
 def name_sicher(name):
@@ -3383,7 +3668,8 @@ class FestMaskeDialog(tk.Toplevel):
     result: {'werte': {...}, 'rolle': ...} or None."""
 
     def __init__(self, parent, titel, felder, werte=None, rolle=None, hinweis="",
-                 zusatz=(), spiegel=None, ausgeblendet=None, einpolig=None, pole=None):
+                 zusatz=(), spiegel=None, ausgeblendet=None, einpolig=None, pole=None,
+                 darstellung=None):
         super().__init__(parent)
         self.result = None
         werte = werte or {}
@@ -3429,6 +3715,17 @@ class FestMaskeDialog(tk.Toplevel):
             for w in ElektroMaske.SPIEGEL:
                 ttk.Radiobutton(sf, text=tr("dlg.maske.spiegel." + w), value=w,
                                 variable=self.v_spiegel).pack(anchor=tk.W)
+            row += 1
+        self.v_darst = tk.StringVar(value=darstellung or "kreis")
+        self._darst = darstellung is not None
+        if self._darst:                      # terminal: circle or box
+            ttk.Label(f, text=tr("dlg.klemme.darstellung")).grid(
+                row=row, column=0, sticky=tk.NW, pady=(6, 2))
+            df = ttk.Frame(f)
+            df.grid(row=row, column=1, sticky=tk.W, pady=(6, 2))
+            for w in ("kreis", "kasten"):
+                ttk.Radiobutton(df, text=tr("dlg.klemme.darstellung." + w), value=w,
+                                variable=self.v_darst).pack(anchor=tk.W)
             row += 1
         self.v_einpolig = tk.BooleanVar(value=bool(einpolig))
         self._einpolig = einpolig is not None
@@ -3480,6 +3777,7 @@ class FestMaskeDialog(tk.Toplevel):
                        "rolle": self.v_rolle.get() if self._rolle else None,
                        "spiegel": self.v_spiegel.get() if self._spiegel else None,
                        "einpolig": bool(self.v_einpolig.get()) if self._einpolig else None,
+                       "darstellung": self.v_darst.get() if self._darst else None,
                        "pole": self.v_pole.get().strip() if self._pole else None,
                        "zusatz": {k: v.get().strip() for k, v in self._zvars.items()},
                        "ausgeblendet": {t for t, v in self._sicht.items() if not v.get()}}
@@ -3660,8 +3958,9 @@ class SuchenErsetzenDialog(tk.Toplevel):
             x0, y0 = self.winfo_rootx(), self.winfo_rooty()
             w, h = self.winfo_width(), self.winfo_height()
             if x0 - 60 <= sx <= x0 + w + 60 and y0 - 60 <= sy <= y0 + h + 60:
-                sw = self.winfo_screenwidth()
-                x = 10 if sx > sw / 2 else max(10, sw - w - 10)
+                # relative to the main window (not the primary screen: works on 2nd monitors)
+                rl, rb = app.root.winfo_rootx(), app.root.winfo_width()
+                x = rl + 10 if sx > rl + rb / 2 else max(rl + 10, rl + rb - w - 10)
                 self.geometry("+%d+%d" % (x, y0))
         except tk.TclError:
             pass
@@ -3956,9 +4255,11 @@ class FarbDialog(tk.Toplevel):
 
     ZELLE = 24
 
-    def __init__(self, parent, farbe="#c29bff", titel=None, von_layer=False, presets=None):
+    def __init__(self, parent, farbe="#c29bff", titel=None, von_layer=False, presets=None,
+                 preset_praefix="dlg.farbe.preset_"):
         super().__init__(parent)
         self._presets = presets
+        self._preset_praefix = preset_praefix
         from katiecad.model import ral as RAL
         self.RAL = RAL
         from katiecad.model import aci as _aci
@@ -4057,7 +4358,7 @@ class FarbDialog(tk.Toplevel):
             row=11, column=0, columnspan=2, sticky=tk.EW, pady=(10, 0))
         if presets:
             # ready-made colours (e.g. drawing backgrounds); names are translated by position
-            self._preset_namen = {tr("dlg.farbe.preset_%d" % i): hexf
+            self._preset_namen = {tr(self._preset_praefix + str(i)): hexf
                                   for i, hexf in enumerate(presets.values())}
             ttk.Label(rechts, text=tr("dlg.farbe.vorgabe")).grid(
                 row=12, column=0, sticky=tk.W, pady=(10, 0))
@@ -4380,12 +4681,281 @@ class FarbDialog(tk.Toplevel):
         self.destroy()
 
 
-def farbe_waehlen(parent, farbe="#c29bff", titel=None, von_layer=False, presets=None):
+def farbe_waehlen(parent, farbe="#c29bff", titel=None, von_layer=False, presets=None,
+                  preset_praefix="dlg.farbe.preset_"):
     """Opens the KatieCAD colour dialog -> '#rrggbb', VON_LAYER (only with von_layer=True,
     button "By layer") or None."""
-    dlg = FarbDialog(parent, farbe, titel, von_layer, presets)
+    dlg = FarbDialog(parent, farbe, titel, von_layer, presets, preset_praefix)
     parent.wait_window(dlg)
     return dlg.result
+
+
+class TreppeDialog(tk.Toplevel):
+    """Stair: kind, size, risers, construction. result = dict of Treppe attributes or None."""
+    ARTEN = TREPPE_ARTEN
+    BAUWEISEN = TREPPE_BAUWEISEN
+    RICHTUNGEN = ("links", "rechts")
+    GELAENDER = TREPPE_GELAENDER
+
+    def __init__(self, parent, d, neu=True):
+        super().__init__(parent)
+        self.result = None
+        self.title(tr("dlg.treppe.titel_vorgabe" if neu else "dlg.treppe.titel"))
+        self.transient(parent)
+        _modal(self)
+        self.configure(bg=FARBEN["bg_mittel"])
+        f = ttk.Frame(self, padding=14)
+        f.pack(fill=tk.BOTH, expand=True)
+        r = 0
+
+        def combo(label, key, werte, praefix, aktuell, breite=26):
+            nonlocal r
+            ttk.Label(f, text=tr(label)).grid(row=r, column=0, sticky=tk.W, pady=3)
+            var = tk.StringVar(value=tr(praefix + aktuell))
+            ttk.Combobox(f, textvariable=var, state="readonly", width=breite,
+                         values=[tr(praefix + w) for w in werte]).grid(row=r, column=1, sticky=tk.W, padx=8)
+            setattr(self, key, var)
+            r += 1
+
+        def feld(label, key, wert):
+            nonlocal r
+            ttk.Label(f, text=tr(label)).grid(row=r, column=0, sticky=tk.W, pady=3)
+            var = tk.StringVar(value=f"{wert:g}")
+            ttk.Entry(f, textvariable=var, width=10).grid(row=r, column=1, sticky=tk.W, padx=8)
+            setattr(self, key, var)
+            r += 1
+
+        combo("dlg.treppe.art", "art_var", self.ARTEN, "dlg.treppe.art.", d["art"])
+        feld("dlg.treppe.breite", "breite_var", d["breite"])
+        feld("dlg.treppe.hoehe", "hoehe_var", d["hoehe"])
+        feld("dlg.treppe.steigungen", "steig_var", d["steigungen"])
+        feld("dlg.treppe.auftritt", "auftritt_var", d["auftritt"])
+        combo("dlg.treppe.bauweise", "bau_var", self.BAUWEISEN, "dlg.treppe.bauweise.", d["bauweise"])
+        feld("dlg.treppe.dicke", "dicke_var", d["dicke"])
+        combo("dlg.treppe.richtung", "richt_var", self.RICHTUNGEN, "dlg.treppe.richtung.", d["richtung"])
+        feld("dlg.treppe.auge", "auge_var", d["auge"])
+        feld("dlg.treppe.r_innen", "rin_var", d["r_innen"])
+        feld("dlg.treppe.drehwinkel", "dreh_var", d["drehwinkel"])
+        combo("dlg.treppe.gelaender", "gel_var", self.GELAENDER, "dlg.treppe.gelaender.",
+              d.get("gelaender", "keins"))
+        feld("dlg.treppe.gelaender_hoehe", "gelh_var", d.get("gelaender_hoehe", 900.0))
+        self.wangen_var = tk.BooleanVar(value=bool(d.get("wangen", False)))
+        self.bruch_var = tk.BooleanVar(value=bool(d.get("bruchlinie", False)))
+        self.durch_var = tk.BooleanVar(value=bool(d.get("durchbruch", True)))
+        for text, var in (("dlg.treppe.wangen", self.wangen_var), ("dlg.treppe.bruchlinie", self.bruch_var),
+                          ("dlg.treppe.durchbruch", self.durch_var)):
+            ttk.Checkbutton(f, text=tr(text), variable=var).grid(row=r, column=0, columnspan=2,
+                                                                 sticky=tk.W, pady=2)
+            r += 1
+        ttk.Label(f, text=tr("dlg.etage")).grid(row=r, column=0, sticky=tk.W, pady=3)
+        self.etage_var = tk.StringVar(value=str(int(d["etage"])))
+        ttk.Entry(f, textvariable=self.etage_var, width=10).grid(row=r, column=1, sticky=tk.W, padx=8)
+        r += 1
+        ttk.Label(f, text=tr("dlg.treppe.hinweis"), style="Hint.TLabel", wraplength=420,
+                  justify=tk.LEFT).grid(row=r, column=0, columnspan=2, sticky=tk.W, pady=(8, 2))
+        bf = ttk.Frame(f)
+        bf.grid(row=r + 1, column=0, columnspan=2, pady=(10, 0))
+        ttk.Button(bf, text=tr("dlg.ok"), command=self._ok).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bf, text=tr("dlg.abbrechen"), command=self.destroy).pack(side=tk.LEFT, padx=4)
+        self.bind("<Return>", lambda ev: self._ok())
+        self.bind("<Escape>", lambda ev: self.destroy())
+        self.wait_window(self)
+
+    @staticmethod
+    def _wahl(var, werte, praefix, vorgabe):
+        w = var.get()
+        return next((x for x in werte if tr(praefix + x) == w), vorgabe)
+
+    def _ok(self):
+        z = {k: _zahl(getattr(self, k + "_var"), 0.0, True)
+             for k in ("breite", "hoehe", "auftritt", "dicke")}
+        z["auge"] = _zahl(self.auge_var, 0.0)
+        z["r_innen"] = _zahl(self.rin_var, 20.0)
+        z["drehwinkel"] = _zahl(self.dreh_var, 30.0)
+        z["gelaender_hoehe"] = _zahl(self.gelh_var, 300.0)
+        st = _zahl(self.steig_var, 0.0)
+        etage = _etage_zahl(self.etage_var)
+        if any(v is None for v in z.values()) or st is None or etage is None or z["drehwinkel"] > 720:
+            messagebox.showwarning(tr("dlg.treppe.titel"), tr("dlg.wand.zahl"), parent=self)
+            return
+        self.result = {"art": self._wahl(self.art_var, self.ARTEN, "dlg.treppe.art.", "gerade"),
+                       "steigungen": int(st), "etage": etage,
+                       "bauweise": self._wahl(self.bau_var, self.BAUWEISEN, "dlg.treppe.bauweise.", "massiv"),
+                       "richtung": self._wahl(self.richt_var, self.RICHTUNGEN, "dlg.treppe.richtung.", "links"),
+                       "gelaender": self._wahl(self.gel_var, self.GELAENDER, "dlg.treppe.gelaender.", "keins"),
+                       "wangen": bool(self.wangen_var.get()), "bruchlinie": bool(self.bruch_var.get()),
+                       "durchbruch": bool(self.durch_var.get()),
+                       **z}
+        self.destroy()
+
+
+class DachDialog(tk.Toplevel):
+    """Roof: slope, peak or roof height, eaves, gable ends. result = dict of Dach attributes or None."""
+
+    def __init__(self, parent, d, neu=True, kanten=None):
+        super().__init__(parent)
+        self.result = None
+        self._kanten = kanten
+        self.title(tr("dlg.dach.titel_vorgabe" if neu else "dlg.dach.titel"))
+        self.transient(parent)
+        _modal(self)
+        self.configure(bg=FARBEN["bg_mittel"])
+        f = ttk.Frame(self, padding=14)
+        f.pack(fill=tk.BOTH, expand=True)
+        r = 0
+
+        def feld(label, key, wert, text=None):
+            nonlocal r
+            ttk.Label(f, text=tr(label)).grid(row=r, column=0, sticky=tk.W, pady=3)
+            var = tk.StringVar(value=text if text is not None else f"{wert:g}")
+            ttk.Entry(f, textvariable=var, width=12).grid(row=r, column=1, sticky=tk.W, padx=8)
+            setattr(self, key, var)
+            r += 1
+            return var
+
+        e1 = feld("dlg.dach.neigung", "neigung_var", d["neigung"])
+        e1.set(f"{d['neigung']:g}")
+        self.spitz_var = tk.BooleanVar(value=bool(d["spitz"]))
+        ttk.Checkbutton(f, text=tr("dlg.dach.spitz"), variable=self.spitz_var).grid(
+            row=r, column=0, columnspan=2, sticky=tk.W, pady=2)
+        r += 1
+        feld("dlg.dach.firsthoehe", "first_var", d["firsthoehe"])
+        feld("dlg.dach.traufe", "traufe_var", d["traufe"])
+        feld("dlg.dach.giebel", "giebel_var", 0, text=", ".join(str(g) for g in d.get("giebel", [])))
+        ttk.Label(f, text=tr("dlg.etage")).grid(row=r, column=0, sticky=tk.W, pady=3)
+        self.etage_var = tk.StringVar(value=str(int(d["etage"])))
+        ttk.Entry(f, textvariable=self.etage_var, width=12).grid(row=r, column=1, sticky=tk.W, padx=8)
+        r += 1
+        ttk.Label(f, text=tr("dlg.dach.hinweis"), style="Hint.TLabel", wraplength=420,
+                  justify=tk.LEFT).grid(row=r, column=0, columnspan=2, sticky=tk.W, pady=(8, 2))
+        bf = ttk.Frame(f)
+        bf.grid(row=r + 1, column=0, columnspan=2, pady=(10, 0))
+        ttk.Button(bf, text=tr("dlg.ok"), command=self._ok).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bf, text=tr("dlg.abbrechen"), command=self.destroy).pack(side=tk.LEFT, padx=4)
+        self.bind("<Return>", lambda ev: self._ok())
+        self.bind("<Escape>", lambda ev: self.destroy())
+        self.wait_window(self)
+
+    def _ok(self):
+        neigung = _zahl(self.neigung_var, 4.9, True)
+        first = _zahl(self.first_var, 9.0, True)
+        traufe = _zahl(self.traufe_var, -1e9)
+        etage = _etage_zahl(self.etage_var)
+        giebel = []
+        try:
+            for t in self.giebel_var.get().replace(";", ",").replace(" ", ",").split(","):
+                if t.strip():
+                    giebel.append(int(t))
+        except ValueError:
+            giebel = None
+        if (neigung is None or neigung > 85 or first is None or traufe is None or etage is None
+                or giebel is None or any(g < 1 or (self._kanten and g > self._kanten) for g in giebel)):
+            messagebox.showwarning(tr("dlg.dach.titel"), tr("dlg.dach.zahl"), parent=self)
+            return
+        self.result = {"neigung": neigung, "spitz": bool(self.spitz_var.get()), "firsthoehe": first,
+                       "traufe": traufe, "giebel": sorted(set(giebel)), "etage": etage}
+        self.destroy()
+
+
+class EtageAnsichtDialog(tk.Toplevel):
+    """View > Storey: choose "All" or one of the existing storeys. result = "gesamt", a storey
+    number or None (cancelled)."""
+
+    def __init__(self, parent, etagen, aktuell=None):
+        super().__init__(parent)
+        self.result = None
+        self.title(tr("menu.ansicht.etage"))
+        self.transient(parent)
+        _modal(self)
+        self.configure(bg=FARBEN["bg_mittel"])
+        f = ttk.Frame(self, padding=14)
+        f.pack(fill=tk.BOTH, expand=True)
+        self.var = tk.StringVar(value="gesamt" if aktuell is None else str(aktuell))
+        wahl = [("gesamt", tr("menu.ansicht.etage_gesamt"))]
+        wahl += [(str(n), tr("menu.ansicht.etage_n", n=n)) for n in etagen]
+        for r, (wert, text) in enumerate(wahl):
+            ttk.Radiobutton(f, text=text, value=wert, variable=self.var,
+                            command=self._ok).grid(row=r, column=0, sticky=tk.W, pady=3)
+        if not etagen:
+            ttk.Label(f, text=tr("dlg.etage_ansicht.leer"), style="Hint.TLabel", wraplength=300,
+                      justify=tk.LEFT).grid(row=len(wahl), column=0, sticky=tk.W, pady=(8, 2))
+        ttk.Button(f, text=tr("dlg.abbrechen"), command=self.destroy).grid(
+            row=len(wahl) + 1, column=0, pady=(10, 0))
+        self.bind("<Escape>", lambda ev: self.destroy())
+        self.wait_window(self)
+
+    def _ok(self):
+        w = self.var.get()
+        self.result = "gesamt" if w == "gesamt" else int(w)
+        self.destroy()
+
+
+class DeckeDialog(tk.Toplevel):
+    """Floor / ceiling: kind, thickness and height (top edge of a floor, underside of a ceiling).
+    result = {"art", "dicke", "hoehe"} or None."""
+    ARTEN = ("boden", "decke")
+
+    def __init__(self, parent, art="decke", dicke=200.0, hoehe=2500.0, neu=True, etage=0):
+        super().__init__(parent)
+        self.result = None
+        self._art0 = art
+        self.title(tr("dlg.decke.titel_vorgabe" if neu else "dlg.decke.titel"))
+        self.transient(parent)
+        _modal(self)
+        self.configure(bg=FARBEN["bg_mittel"])
+        f = ttk.Frame(self, padding=14)
+        f.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(f, text=tr("dlg.decke.art")).grid(row=0, column=0, sticky=tk.W, pady=4)
+        self.art_var = tk.StringVar(value=tr("dlg.decke.art." + art))
+        cb = ttk.Combobox(f, textvariable=self.art_var, state="readonly", width=20,
+                          values=[tr("dlg.decke.art." + a) for a in self.ARTEN])
+        cb.grid(row=0, column=1, sticky=tk.W, padx=8)
+        cb.bind("<<ComboboxSelected>>", lambda ev: self._art_gewechselt())
+        ttk.Label(f, text=tr("dlg.decke.dicke")).grid(row=1, column=0, sticky=tk.W, pady=4)
+        self.dicke_var = tk.StringVar(value=f"{dicke:g}")
+        e = ttk.Entry(f, textvariable=self.dicke_var, width=10)
+        e.grid(row=1, column=1, sticky=tk.W, padx=8)
+        e.focus_set()
+        e.select_range(0, tk.END)
+        self.hoehe_lbl = ttk.Label(f, text=tr("dlg.decke.hoehe." + art))
+        self.hoehe_lbl.grid(row=2, column=0, sticky=tk.W, pady=4)
+        self.hoehe_var = tk.StringVar(value=f"{hoehe:g}")
+        ttk.Entry(f, textvariable=self.hoehe_var, width=10).grid(row=2, column=1, sticky=tk.W, padx=8)
+        ttk.Label(f, text=tr("dlg.etage")).grid(row=3, column=0, sticky=tk.W, pady=4)
+        self.etage_var = tk.StringVar(value=str(int(etage)))
+        ttk.Entry(f, textvariable=self.etage_var, width=10).grid(row=3, column=1, sticky=tk.W, padx=8)
+        ttk.Label(f, text=tr("dlg.decke.hinweis") + " " + tr("dlg.etage.hinweis_decke"),
+                  style="Hint.TLabel", wraplength=380,
+                  justify=tk.LEFT).grid(row=4, column=0, columnspan=2, sticky=tk.W, pady=(8, 2))
+        bf = ttk.Frame(f)
+        bf.grid(row=5, column=0, columnspan=2, pady=(10, 0))
+        ttk.Button(bf, text=tr("dlg.ok"), command=self._ok).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bf, text=tr("dlg.abbrechen"), command=self.destroy).pack(side=tk.LEFT, padx=4)
+        self.bind("<Return>", lambda ev: self._ok())
+        self.bind("<Escape>", lambda ev: self.destroy())
+        self.wait_window(self)
+
+    def _art(self):
+        wahl = self.art_var.get()
+        return next((a for a in self.ARTEN if tr("dlg.decke.art." + a) == wahl), "decke")
+
+    def _art_gewechselt(self):
+        neu = self._art()
+        self.hoehe_lbl.configure(text=tr("dlg.decke.hoehe." + neu))
+        alt_h = DECKE_VORGABE[self._art0][1]
+        if _zahl(self.hoehe_var, -1e9) == alt_h:         # untouched: suggest the usual height
+            self.hoehe_var.set(f"{DECKE_VORGABE[neu][1]:g}")
+        self._art0 = neu
+
+    def _ok(self):
+        dicke = _zahl(self.dicke_var, 0.0, True)
+        hoehe = _zahl(self.hoehe_var, -1e9)
+        etage = _etage_zahl(self.etage_var)
+        if dicke is None or hoehe is None or etage is None:
+            messagebox.showwarning(tr("dlg.decke.titel"), tr("dlg.wand.zahl"), parent=self)
+            return
+        self.result = {"art": self._art(), "dicke": dicke, "hoehe": hoehe, "etage": etage}
+        self.destroy()
 
 
 class RaumDialog(tk.Toplevel):

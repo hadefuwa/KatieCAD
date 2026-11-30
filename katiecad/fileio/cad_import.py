@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 katiecad/fileio/cad_import.py - Robust DXF/DWG import for KatieCAD.
-Contains NO Tkinter. Called by CadApp.import_dxf / import_dwg.
+Contains NO Tkinter. Called by CadApp._cad_import.
 
 Supported (DXF):
   LINE, CIRCLE, ARC, ELLIPSE, SPLINE, LWPOLYLINE, POLYLINE (2D/3D, with
@@ -12,10 +12,8 @@ In addition: layer colours (ACI/RGB), layers off/frozen, line types,
 line weights, units ($INSUNITS -> mm), OCS (extrusion -Z),
 damaged files via ezdxf.recover.
 
-DWG: converted to DXF via the ODA File Converter (via ezdxf.addons.odafc) or
-LibreDWG (dwg2dxf), ezdwg. ODA and LibreDWG are OPTIONAL external programs that the user may
-install separately (KatieCAD only starts them, nothing is bundled);
-ezdwg is a pip dependency and the built-in fallback.
+DWG: converted to DXF by the built-in ezdwg (pip dependency, MIT); LibreDWG (dwg2dxf) only as a
+fallback if the user has installed it separately (KatieCAD bundles nothing).
 """
 
 import math
@@ -485,96 +483,34 @@ def dxf_lesen(pfad):
         return doc, hinweise
 
 
-def _oda_pfad_setzen():
-    """Looks for the ODA File Converter in the usual locations (Windows)."""
-    import glob
-    if not sys.platform.startswith("win"):
-        # macOS / Linux: usual install locations (the PATH is searched by ezdxf)
-        kand = ["/Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter",
-                "/usr/bin/ODAFileConverter", "/usr/local/bin/ODAFileConverter"]
-        kand += glob.glob("/opt/ODAFileConverter*/ODAFileConverter")
-        kand += glob.glob("/opt/ODAFileConverter*/usr/bin/ODAFileConverter")
-        kand += glob.glob(os.path.expanduser("~/ODAFileConverter*.AppImage"))
-        for k in kand:
-            if os.path.isfile(k) and os.access(k, os.X_OK):
-                try:
-                    ezdxf.options.set("odafc-addon", "unix_exec_path", k)
-                except Exception:
-                    pass
-                return
-        return
-    kandidaten = []
-    for basis in (os.environ.get("ProgramFiles", r"C:\Program Files"),
-                  os.environ.get("ProgramFiles(x86)",
-                                 r"C:\Program Files (x86)")):
-        kandidaten += glob.glob(os.path.join(basis, "ODA",
-                                             "ODAFileConverter*",
-                                             "ODAFileConverter.exe"))
-    if kandidaten:
-        try:
-            ezdxf.options.set("odafc-addon", "win_exec_path",
-                              sorted(kandidaten)[-1])
-        except Exception:
-            pass
-
-
-def oda_verfuegbar():
-    """True if the ODA File Converter is installed (needed for DWG export)."""
-    try:
-        from ezdxf.addons import odafc
-        _oda_pfad_setzen()
-        return bool(odafc.is_installed())
-    except Exception:
-        return False
-
-
 def dxf_doc_als_dwg_speichern(doc, pfad, version="R2018"):
-    """Writes an ezdxf document as DWG (ODA File Converter required).
-    Raises RuntimeError with a readable text if the converter is missing."""
-    if not oda_verfuegbar():
-        raise RuntimeError(
-            "Für den DWG-Export wird der kostenlose 'ODA File Converter' "
-            "benötigt (opendesign.com/guestfiles/oda_file_converter). "
-            "Installieren und KatieCAD neu starten.\n"
-            "Alternativ als DXF exportieren.")
-    from ezdxf.addons import odafc
-    odafc.export_dwg(doc, pfad, version=version, replace=True)
+    """Writes an ezdxf document as DWG with the built-in writer (ezdwg). Returns a short report
+    text (what was written / left out), raises RuntimeError with a readable text."""
+    from katiecad.fileio import dwg_schreiben
+    try:
+        return "ezdwg: " + dwg_schreiben.dxf_doc_zu_dwg(doc, pfad, version).text()
+    except Exception as ex:
+        raise RuntimeError(str(ex) + "\n\nAlternativ als DXF exportieren.")
 
 
 def dwg_zu_dxf_doc(pfad):
-    """Converts DWG -> ezdxf document.
-    Order: ODA File Converter (optional, most accurate), LibreDWG (optional),
-    ezdwg (always available).
-    Returns: (doc, source) or raises RuntimeError with help text."""
+    """Converts DWG -> ezdxf document with the built-in ezdwg; LibreDWG (dwg2dxf) only as a
+    fallback if the user has installed it. Returns: (doc, source) or raises RuntimeError."""
     fehler = []
-    # 1) ODA File Converter
     try:
-        from ezdxf.addons import odafc
-        _oda_pfad_setzen()
-        if odafc.is_installed():
-            return odafc.readfile(pfad), "ODA File Converter"
-        fehler.append("ODA File Converter nicht gefunden")
+        return _ezdwg_zu_dxf_doc(pfad), "ezdwg"
     except Exception as ex:
-        fehler.append(f"ODA: {ex}")
-    # 2) LibreDWG
+        fehler.append(f"ezdwg: {ex}")
     exe = shutil.which("dwg2dxf")
     if exe:
         try:
             with tempfile.TemporaryDirectory() as td:
                 ziel = os.path.join(td, "out.dxf")
-                subprocess.run([exe, "-y", "-o", ziel, pfad], check=True,
+                subprocess.run([exe, "-y", "-o", ziel, os.path.abspath(pfad)], check=True,
                                capture_output=True, timeout=300)
                 return dxf_lesen(ziel)[0], "LibreDWG"
         except Exception as ex:
             fehler.append(f"LibreDWG: {ex}")
-    else:
-        fehler.append("LibreDWG (dwg2dxf) nicht gefunden")
-    # 3) ezdwg: ships with KatieCAD (pip package), so DWG import works out of
-    #    the box; DWG -> temporary DXF -> normal DXF import
-    try:
-        return _ezdwg_zu_dxf_doc(pfad), "ezdwg"
-    except Exception as ex:
-        fehler.append(f"ezdwg: {ex}")
     raise RuntimeError("; ".join(fehler))
 
 
@@ -605,6 +541,39 @@ class ImportErgebnis:
         self.hinweise = []
 
 
+def dwg_version(pfad):
+    """DWG format code from the file header, e.g. "AC1021" (R2007) / "AC1032" (R2018); "" if unknown."""
+    try:
+        with open(pfad, "rb") as f:
+            kopf = f.read(6).decode("ascii", "replace")
+        return kopf if kopf.startswith("AC") else ""
+    except OSError:
+        return ""
+
+
+def _papierbereich_nutzen(doc, imp, erg, n_modell):
+    """Nothing in the model space: many files keep their content in a layout (paper space).
+    Imports the fullest layout instead and tells what the file contains."""
+    from katiecad.common.i18n import tr
+    layouts = []
+    try:
+        for lay in doc.layouts:
+            if getattr(lay, "is_modelspace", False) or str(getattr(lay, "name", "")).lower() == "model":
+                continue
+            n = len(lay)
+            if n:
+                layouts.append((n, lay))
+    except Exception:
+        pass
+    inhalt = ", ".join(f"{getattr(l, 'name', '?')} ({n})" for n, l in layouts) or "-"
+    erg.hinweise.append(tr("msg.import.inhalt", modell=n_modell, layouts=inhalt))
+    if layouts:
+        n, lay = max(layouts, key=lambda t: t[0])
+        imp.importiere(list(lay))
+        if imp.elemente:
+            erg.hinweise.append(tr("msg.import.papierbereich", name=getattr(lay, "name", "?")))
+
+
 def importiere_datei(pfad, layers):
     """Reads .dxf or .dwg and returns an ImportErgebnis.
     'layers' (dict) is extended with new layers.
@@ -612,6 +581,7 @@ def importiere_datei(pfad, layers):
     ext = os.path.splitext(pfad)[1].lower()
     erg = ImportErgebnis()
 
+    _r2007 = False
     if ext == ".dwg":
         if not EZDXF_OK:
             raise RuntimeError("ezdxf ist nicht installiert (pip install ezdxf).")
@@ -620,12 +590,10 @@ def importiere_datei(pfad, layers):
         except RuntimeError as konv_fehler:
             raise RuntimeError(
                 "Die DWG-Datei konnte nicht gelesen werden.\n\n"
-                "Tipp: Mit dem kostenlosen 'ODA File Converter' "
-                "(opendesign.com/guestfiles/oda_file_converter, optional) "
-                "werden schwierige DWG-Dateien genauer gelesen.\n"
-                "Alternativ: Datei in AutoCAD/LibreCAD/DraftSight als DXF "
-                "speichern und den DXF-Import verwenden.\n\n"
+                "Tipp: Datei in AutoCAD/LibreCAD/DraftSight als DXF oder als "
+                "neueres DWG (R2013/R2018) speichern und erneut importieren.\n\n"
                 "Details: " + str(konv_fehler))
+        _r2007 = erg.quelle == "ezdwg" and dwg_version(pfad) == "AC1021"
     else:
         if not EZDXF_OK:
             raise RuntimeError("ezdxf ist nicht installiert (pip install ezdxf).")
@@ -634,10 +602,16 @@ def importiere_datei(pfad, layers):
         erg.quelle = "ezdxf"
 
     imp = DxfImporter(doc, layers)
-    imp.importiere(list(doc.modelspace()))
+    modell = list(doc.modelspace())
+    imp.importiere(modell)
+    if not imp.elemente:
+        _papierbereich_nutzen(doc, imp, erg, len(modell))
     erg.elemente = imp.elemente
     erg.uebersprungen = imp.uebersprungen
     erg.fehler = imp.fehler
     erg.neue_layer = imp.neue_layer
     erg.faktor = imp.faktor
+    if _r2007 and (erg.fehler or erg.uebersprungen):
+        from katiecad.common.i18n import tr
+        erg.hinweise.append(tr("msg.dwg.r2007_hinweis"))
     return erg

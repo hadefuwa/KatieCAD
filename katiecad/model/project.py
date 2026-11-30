@@ -48,6 +48,15 @@ def name_pruefen(name):
     return None
 
 
+def blattdatei_sicher(datei):
+    """A sheet file name must be a plain file name in the project folder (no folders, no drive,
+    no '..'), otherwise a manipulated project file could make KatieCAD read, overwrite or
+    delete files elsewhere."""
+    return (isinstance(datei, str) and datei not in (".", "..")
+            and not _UNGUELTIG.search(datei) and datei.lower().endswith(BLATT_ENDUNG)
+            and len(datei) <= 200)
+
+
 def _json_schreiben(pfad, daten):
     tmp = pfad + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -96,6 +105,9 @@ class Projekt:
         self.daten = dict(daten) if isinstance(daten, dict) else {}
         # Documentation settings (selected reports, template, ...)
         self.doku = dict(doku) if isinstance(doku, dict) else {}
+        # Sheet window (second KatieCAD window on the project, see common/fenster.py): it edits
+        # sheet contents only and never writes the project file - the main window owns it.
+        self.nur_seiten = False
 
     # ---- Paths --------------------------------------------------
     @property
@@ -109,6 +121,8 @@ class Projekt:
     def blatt_pfad(self, blatt_oder_index):
         b = (self.blaetter[blatt_oder_index]
              if isinstance(blatt_oder_index, int) else blatt_oder_index)
+        if not blattdatei_sicher(b.datei):
+            raise ProjektFehler("unsichere_datei")
         return os.path.join(self.ordner, b.datei)
 
     @staticmethod
@@ -152,6 +166,8 @@ class Projekt:
         blaetter = []
         for bd in d.get("blaetter", []):
             if isinstance(bd, dict) and bd.get("datei"):
+                if not blattdatei_sicher(bd["datei"]):
+                    raise ProjektFehler("unsichere_datei")
                 blaetter.append(Blatt(bd.get("name") or bd["datei"],
                                       bd["datei"], bd.get("bericht") or None,
                                       bd.get("einbauort") or "",
@@ -169,6 +185,8 @@ class Projekt:
         return p
 
     def speichern(self):
+        if self.nur_seiten:
+            return
         os.makedirs(self.ordner, exist_ok=True)
         _json_schreiben(self.projektdatei, {
             "format": FORMAT_KENNUNG,
@@ -251,10 +269,11 @@ class Projekt:
         weg = [b for b in self.blaetter if b.bericht]
         for b in weg:
             self.blaetter.remove(b)
-            try:
-                os.remove(os.path.join(self.ordner, b.datei))
-            except OSError:
-                pass
+            for z in (self.blatt_pfad(b), self.blatt_pfad(b) + ".bak"):
+                try:
+                    os.remove(z)
+                except OSError:
+                    pass
         if self.aktiv >= len(self.blaetter):
             self.aktiv = max(0, len(self.blaetter) - 1)
         return len(weg)
@@ -306,10 +325,11 @@ class Projekt:
     def blatt_entfernen(self, index, datei_loeschen=True):
         b = self.blaetter.pop(index)
         if datei_loeschen:
-            try:
-                os.remove(os.path.join(self.ordner, b.datei))
-            except OSError:
-                pass
+            for z in (self.blatt_pfad(b), self.blatt_pfad(b) + ".bak"):
+                try:
+                    os.remove(z)
+                except OSError:
+                    pass
         if self.aktiv >= len(self.blaetter):
             self.aktiv = max(0, len(self.blaetter) - 1)
         return b
@@ -332,6 +352,7 @@ class Projekt:
         Returns: (folder_removed: bool, remaining: list[str])"""
         ziele = [self.projektdatei, self.projektdatei + ".tmp"]
         ziele += [self.blatt_pfad(b) for b in self.blaetter]
+        ziele += [z + ".bak" for z in ziele[2:]]          # backup files of the sheets
         for z in ziele:
             try:
                 os.remove(z)

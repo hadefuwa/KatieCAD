@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-katiecad/ui/ansicht3d.py - 3D wireframe view inside the main window (MIT).
+katiecad/ui/ansicht3d.py - 3D wireframe view inside the main window (BSD-3-Clause).
 
 The 3D view replaces the 2D canvas (same window, same undo, same layer /
 colour / weight toolbar). The flat 2D drawing lies on the ground plane
@@ -13,14 +13,16 @@ also pulls closed 2D shapes up or down into solids ("push/pull").
 
 import math
 import re
+import time
 from copy import deepcopy
 import tkinter as tk
 from tkinter import ttk
 from katiecad.ui import meldung as messagebox
 
 from katiecad.common.i18n import tr
-from katiecad.model.core import (FARBEN, UI_SCHRIFT, Koerper3D, Gruppe3D, Skizze3D, Bemassung3D, Text3D, Viewport,
+from katiecad.model.core import (FARBEN, UI_SCHRIFT, Wand, Oeffnung, Decke, Treppe, Dach, etage_basis, Koerper3D, Gruppe3D, Skizze3D, kanal_rechteck, kanal_kette, kanal_versatz, kanal_aus_koerper, kanal_formstueck, Bemassung3D, Text3D, Viewport,
                                  quader, zylinder, kegel, pyramide, kugel)
+VERDECKT_SCHNELL_S = 0.15      # hidden-line run faster than this (seconds): stay hidden while navigating
 from katiecad.model import geom3d as G
 from katiecad.model import szene3d as S
 from katiecad.model import schrank as SCHR
@@ -28,9 +30,16 @@ from katiecad.ui.dialogs import _modal, _LayoutNameDialog
 
 # basic 2D tools of the toolbar -> their 3D counterparts (drawing on the work plane / 3D dimension)
 WERKZEUG_3D = {"linie": "linie", "polylinie": "poly", "kreis": "kreis", "rechteck": "rechteck",
-               "bemassung": "bem", "text": "text"}
+               "bogen": "bogen", "ellipse": "ellipse", "spline": "spline",
+               "bemassung": "bem", "text": "text", "kanal": "kanal", "kanalverb": "kanalverb",
+               "wand": "wand", "tuer": "tuer", "fenster": "fenster", "durchbruch": "durchbruch",
+               "wandverb": "wandverb", "raum": "raum", "decke": "decke", "dach": "dach", "treppe": "treppe"}
+BAU_PUNKTE = ("wand", "raum", "decke", "dach")                       # building tools: corner points on the floor
+BAU_OEFFNUNG = ("tuer", "fenster", "durchbruch")    # click on a wall
+BAU_MODI = BAU_PUNKTE + BAU_OEFFNUNG + ("wandverb", "treppe")
 
-BTN_MITTE, BTN_RECHTS = ("3", "2") if __import__("sys").platform == "darwin" else ("2", "3")
+BTN_MITTE, BTN_RECHTS = (("3", "2") if (__import__("sys").platform == "darwin"
+                         and not tk.__name__.startswith("katiecad.ui.kt")) else ("2", "3"))
 
 ACHSEN_FARBE = {"x": "#ff4d4d", "y": "#3ddc84", "z": "#4da6ff"}
 WUERFEL_MITTE = (84, 96)         # distance from the upper right corner
@@ -281,20 +290,25 @@ class TextDialog3D(tk.Toplevel):
 class DrehDialog(tk.Toplevel):
     """Axis (X/Y/Z) and angle for rotating 3D objects. result = (axis, degrees)."""
 
-    def __init__(self, parent):
+    def __init__(self, parent, nur_z=False):
         super().__init__(parent)
         self.result = None
-        self.title(tr("d3.drehen.titel"))
+        self.title(tr("d3.drehen.titel_z" if nur_z else "d3.drehen.titel"))
         self.transient(parent)
         self.configure(bg=FARBEN["bg_mittel"])
         self.resizable(False, False)
         f = ttk.Frame(self, padding=12)
         f.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(f, text=tr("d3.drehen.achse")).grid(row=0, column=0, columnspan=3, sticky=tk.W)
         self.achse = tk.StringVar(value="z")
-        for i, a in enumerate(("x", "y", "z")):
-            ttk.Radiobutton(f, text=a.upper(), value=a, variable=self.achse
-                            ).grid(row=1, column=i, padx=8, pady=4)
+        if nur_z:                                    # plain "Rotate": only about the Z axis
+            ttk.Label(f, text=tr("d3.drehen.achse_z")).grid(row=0, column=0, columnspan=3,
+                                                              sticky=tk.W)
+        else:
+            ttk.Label(f, text=tr("d3.drehen.achse")).grid(row=0, column=0, columnspan=3,
+                                                            sticky=tk.W)
+            for i, a in enumerate(("x", "y", "z")):
+                ttk.Radiobutton(f, text=a.upper(), value=a, variable=self.achse
+                                ).grid(row=1, column=i, padx=8, pady=4)
         ttk.Label(f, text=tr("d3.drehen.winkel"), wraplength=320).grid(
             row=2, column=0, columnspan=3, sticky=tk.W, pady=(8, 2))
         self.winkel = tk.StringVar(value="90")
@@ -436,11 +450,11 @@ def _vorzeichen(k):
 
 
 class Ansicht3D(tk.Frame):
-    MODI = ("flaeche", "linie", "kreis", "rechteck", "poly", "bem", "pivot", "text", "messen", "verschieben", "strecken")
-    SKIZZEN = ("linie", "kreis", "rechteck", "poly")
+    MODI = ("flaeche", "linie", "kreis", "rechteck", "poly", "bogen", "ellipse", "spline", "bem", "kanal", "kanalverb", "pivot", "text", "messen", "verschieben", "strecken", "drehen") + BAU_MODI
+    SKIZZEN = ("linie", "kreis", "rechteck", "poly", "bogen", "ellipse", "spline")
 
-    def __init__(self, app):
-        super().__init__(app.root, bg=FARBEN["bg_mittel"])
+    def __init__(self, app, master=None):
+        super().__init__(master if master is not None else app.root, bg=FARBEN["bg_mittel"])
         self.app = app
         z = app._3d_zustand()
         self.zustand = z
@@ -452,6 +466,7 @@ class Ansicht3D(tk.Frame):
         self.verdeckt_var = z["verdeckt"]          # hide hidden edges
         self._verdeckt_cache = None                # (signature, result of the hidden-line run)
         self._verdeckt_aktuell = None              # result used by the current drawing
+        self._verdeckt_dauer = None                # seconds of the last real hidden-line run
         self._ruhe_id = None                       # wheel zoom: draw fast until it stops
         self.breite, self.hoehe = 900, 600
         self._drag = None
@@ -655,7 +670,7 @@ class Ansicht3D(tk.Frame):
 
     def _sichtbar(self, el):
         l = self.app.layers.get(getattr(el, "layer", None))
-        return not (l and not l.sichtbar)
+        return not (l and not l.sichtbar) and not self.app._etage_ausgeblendet(el)
 
     def _text3(self, p, text, farbe, tag="szene"):
         q = self.kamera.proj(p, *self._mitte())
@@ -665,6 +680,13 @@ class Ansicht3D(tk.Frame):
 
     def zeichne(self, *_):
         self._spaeter_id = None
+        if self.app._ansicht3d is not self:
+            # the 3D view of a tile that is not the active one: the program state is that of
+            # another drawing - the tile is drawn with its own drawing put in place
+            f = getattr(self.app, "_kachel_3d_zeichnen", None)
+            if f is not None:
+                f(self)
+            return
         c = self.canvas
         c.delete("all")
         try:
@@ -677,7 +699,7 @@ class Ansicht3D(tk.Frame):
             self._achsenkreuz()
         elemente = [e for e in self.app.elemente if self._sichtbar(e)]
         for el in elemente:
-            if S.ist_3d(el):
+            if S.hat_netze(el):
                 continue
             farbe, br = self._farbe(el), self._breite(el)
             for zug, geschlossen in S.zuege3(el):
@@ -721,8 +743,14 @@ class Ansicht3D(tk.Frame):
 
     # ---- hidden edges ----------------------------------------------------
     def _verdeckt_an(self):
-        """Hidden edges are removed - but not while the view is being turned or zoomed."""
-        if not self.verdeckt_var.get() or self._ruhe_id is not None:
+        """Hidden edges are removed. While the view is turned or zoomed the fast wireframe is only
+        used when the hidden-line run is slow (big model); with a quick run (the usual case) the
+        view stays in hidden mode all the time - no flicker to wireframe and back."""
+        if not self.verdeckt_var.get():
+            return False
+        if self._verdeckt_dauer is None or self._verdeckt_dauer < VERDECKT_SCHNELL_S:
+            return True
+        if self._ruhe_id is not None:
             return False
         d = self._drag
         return not (d and d.get("art") in ("orbit", "pan"))
@@ -735,10 +763,14 @@ class Ansicht3D(tk.Frame):
     def _verdeckt_ergebnis(self, paare, offen):
         """{id(element): (visible polylines, hidden polylines)} - cached as long as camera,
         window size and bodies stay the same."""
-        c = [self._verdeckt_cache] if self._verdeckt_cache else []
+        alt = self._verdeckt_cache
+        c = [alt] if alt else []
+        t0 = time.perf_counter()
         erg = S.verdeckt_ergebnis(paare, offen, self.kamera, *self._mitte(), cache=c,
                                   signatur_extra=(self.breite, self.hoehe))
         self._verdeckt_cache = c[0] if c else None
+        if self._verdeckt_cache is not alt:            # really computed (no cache hit)
+            self._verdeckt_dauer = time.perf_counter() - t0
         return erg
 
     def _achsenkreuz(self):
@@ -811,13 +843,13 @@ class Ansicht3D(tk.Frame):
     def _auswahl_zeichnen(self):
         farbe = FARBEN["cyan"]
         for el in self.app.auswahl:
-            if S.ist_3d(el):
+            if S.hat_netze(el):
                 erg = self._verdeckt_aktuell
                 if erg is not None and id(el) in erg:      # only the visible edges
                     for pl in erg[id(el)][0]:
                         self._zug_px(pl, farbe, 3, "auswahl")
                     continue
-                for nz in el.netze():
+                for nz in S.netze_von(el):
                     for (i, j) in nz.kanten:
                         self._linie(nz.punkte[i], nz.punkte[j], farbe, 3, None, "auswahl")
             else:
@@ -932,6 +964,11 @@ class Ansicht3D(tk.Frame):
     def modus_setzen(self, modus):
         if modus != "messen":
             self._messungen = []
+        if modus not in BAU_PUNKTE and modus != "treppe":
+            self.app.aktuelle_polylinie = []
+            self.app.letzter_punkt = None
+        elif modus == "treppe":
+            self.app.letzter_punkt = None
         self._skiz = None
         self._platz = None
         self._modus = modus
@@ -948,6 +985,38 @@ class Ansicht3D(tk.Frame):
         self._verschiebe_kopie = bool(kopie)
         self.modus_setzen("verschieben")
         self.info_var.set(tr("d3.modus.kopieren" if kopie else "d3.modus.verschieben"))
+
+    def punkt_drehen(self):
+        """ROTATE in 3D like in 2D: base point (snaps), then the angle with the mouse (direction
+        base point -> mouse, seen from above) or typed in the input line; about the vertical
+        axis through the base point."""
+        if not [x for x in self.app.auswahl if hasattr(x, "drehen3") or hasattr(x, "drehen")]:
+            self.info_var.set(tr("d3.msg.nichts_drehbar"))
+            return
+        self.modus_setzen("drehen")
+
+    def _dreh_winkel(self, p0, q):
+        """Angle in degrees (counter-clockwise seen from +Z) of the direction p0 -> q in the
+        XY plane; with ORTHO in steps of 90 degrees. None if q lies above / below p0."""
+        dx, dy = q[0] - p0[0], q[1] - p0[1]
+        if math.hypot(dx, dy) < 1e-9:
+            return None
+        w = math.degrees(math.atan2(dy, dx))
+        if self.app.ortho.get():
+            w = round(w / 90.0) * 90.0
+        return w
+
+    def _drehen_fertig(self, p0, winkel):
+        self.app._snapshot()
+        n = S.drehen3d(self.app.auswahl, p0, S.ACHSEN["z"], winkel)
+        self._skiz = None
+        self._modus_ende()
+        self.app.redraw()
+        self.zeichne()
+        if n:
+            self.info_var.set(tr("d3.msg.gedreht", n=n, achse="Z", winkel="%g" % round(winkel, 2)))
+        else:
+            self.info_var.set(tr("d3.msg.nichts_drehbar"))
 
     def punkt_strecken(self):
         """STRETCH in 3D: base point, then the target point (or a typed distance). The axis
@@ -990,6 +1059,9 @@ class Ansicht3D(tk.Frame):
 
     def _modus_ende(self):
         self._messungen = []
+        if self._modus in BAU_PUNKTE or self._modus == "treppe":
+            self.app.aktuelle_polylinie = []
+            self.app.letzter_punkt = None
         self._modus = None
         self._skiz = None
         self.canvas.configure(cursor="crosshair")
@@ -1052,13 +1124,192 @@ class Ansicht3D(tk.Frame):
         p = r[0] if r else None
         sk = self._skiz
         if (p is not None and sk and self.app.ortho.get() and sk.get("pts")
-                and sk["form"] in ("linie", "poly")):
+                and sk["form"] in ("linie", "poly", "spline")):
             q = sk["pts"][-1]
             if abs(p[0] - q[0]) >= abs(p[1] - q[1]):
                 p = (p[0], q[1])
             else:
                 p = (q[0], p[1])
         return p
+
+    # ---- building tools (wall, room, door, window, opening, join walls) ----
+    def _bau_punkt(self, e):
+        """Corner point on the floor (Z = 0): object snap, then grid; ORTHO relative to the
+        last point. -> ((x, y), kind, 3D point) or None."""
+        pl = self.app.aktuelle_polylinie
+        r = None
+        if self.app.osnap.get() and pl:                 # points of the chain being drawn (close the room)
+            mx, my = self._mitte()
+            best = None
+            for q in pl:
+                s = self.kamera.proj((q[0], q[1], 0.0), mx, my)
+                if s is not None:
+                    d = math.hypot(s[0] - e.x, s[1] - e.y)
+                    if d <= 12.0 and (best is None or d < best[0]):
+                        best = (d, q)
+            if best is not None:
+                r = ((best[1][0], best[1][1]), "end", (best[1][0], best[1][1], 0.0))
+        if r is None and self.app.osnap.get():
+            # snap to ANY visible point (also wall tops, slab corners): only its plan position
+            # (x, y) counts, like the corner you would pick in 2D
+            fp = S.fang_suche(self._sichtbare(), self.kamera, *self._mitte(), e.x, e.y, 14.0)
+            if fp is not None:
+                r = ((fp[0][0], fp[0][1]), fp[1], fp[0])
+        if r is None:
+            r = self._fang_ebene(e, G.BODEN_EBENE)
+        if r is None:
+            return None
+        p, art, p3 = r
+        if self.app.ortho.get() and pl and art == "raster":
+            q = pl[-1]
+            p = (p[0], q[1]) if abs(p[0] - q[0]) >= abs(p[1] - q[1]) else (q[0], p[1])
+            p3 = (p[0], p[1], 0.0)
+        return p, art, p3
+
+    def _bau_klick(self, e):
+        m = self._modus
+        app = self.app
+        if m in BAU_PUNKTE or m == "treppe":
+            r = self._bau_punkt(e)
+            if r is None:
+                self.info_var.set(tr("d3.msg.keine_ebene"))
+                return
+            app._zeichnen_werkzeug_anwenden(r[0][0], r[0][1])
+            if m == "treppe":
+                self.info_var.set(tr("msg.treppe.start" if app.letzter_punkt is None else "msg.treppe.richtung"))
+                self.app.redraw()
+            else:
+                self.info_var.set(tr({"raum": "msg.raum.hinweis", "decke": "msg.decke.hinweis", "dach": "msg.dach.hinweis"}.get(m, "msg.wand.klick")))
+            self.zeichne()
+            return
+        treffer = S.wand_treffer(self._sichtbare(), self.kamera, *self._mitte(), e.x, e.y)
+        if treffer is None:
+            self.info_var.set(tr("msg.wand.keine"))
+            return
+        wand, (x, y, _z) = treffer
+        r = wand.naechstes_segment(x, y)
+        i, j = wand._segmente()[r[1]]
+        ax, ay = wand.punkte[i]
+        bx, by = wand.punkte[j]
+        pt = (ax + (bx - ax) * r[2], ay + (by - ay) * r[2])      # on the centre line
+        if m == "wandverb":
+            app._wand_verbinden_klick(pt)
+        else:
+            app._wand_oeffnung_klick(pt, m, wand)
+        self.info_var.set(app.status.get())
+        self.zeichne()
+
+    def _bau_abschliessen(self):
+        """Enter: ends the wall / closes the room (like Enter in 2D)."""
+        if self._modus in BAU_PUNKTE and self.app.aktuelle_polylinie:
+            self.app._polylinie_abschliessen()
+            self.app.redraw()
+            self.zeichne()
+            return True
+        return False
+
+    def _treppe_vorschau(self):
+        lp = self.app.letzter_punkt
+        r = self._bau_punkt(self._maus) if self._maus else None
+        if lp is None or r is None or math.hypot(r[0][0] - lp[0], r[0][1] - lp[1]) < 1e-6:
+            return
+        t = Treppe(lp[0], lp[1], math.degrees(math.atan2(r[0][1] - lp[1], r[0][0] - lp[0])),
+                   **self.app._treppe_vorgabe())
+        t._zbasis = etage_basis(self.app._ctx_liste(), self.app._etage) or 0.0
+        gelb = FARBEN["gelb"]
+        for nz in S.virtuelle_netze(t):
+            for (i, j) in nz.kanten:
+                self._linie(nz.punkte[i], nz.punkte[j], gelb, 1, (4, 3), "vorschau")
+
+    def _bau_vorschau(self):
+        pl = self.app.aktuelle_polylinie
+        if not pl or not self._maus:
+            return
+        gelb = FARBEN["gelb"]
+        r = self._bau_punkt(self._maus)
+        pts = list(pl) + ([r[0]] if r else [])
+        zb = etage_basis(self.app._ctx_liste(), self.app._etage) or 0.0     # floor level of the storey
+        if self._modus == "wand" and len(pts) >= 2:
+            try:
+                w = Wand(pts, dicke=self.app._wand_dicke, ausrichtung=self.app._wand_ausrichtung,
+                         hoehe=self.app._wand_hoehe, etage=self.app._etage)
+                w._zbasis = zb
+                for nz in S.virtuelle_netze(w):
+                    for (i, j) in nz.kanten:
+                        self._linie(nz.punkte[i], nz.punkte[j], gelb, 1, (4, 3), "vorschau")
+            except Exception:
+                pass
+        z = zb
+        if self._modus == "decke":
+            z = zb + self.app._decke_hoehe
+        if self._modus == "dach":
+            z = zb + self.app._dach_vorgabe()["traufe"]
+        self._polylinie([(x, y, z) for x, y in pts], gelb, 1, (4, 3), "vorschau",
+                        self._modus in ("raum", "decke", "dach") and len(pts) >= 3)
+        if self._modus == "dach" and len(pts) >= 3:
+            try:
+                dv = self.app._dach_vorgabe()
+                dd = Dach(pts, neigung=dv["neigung"], spitz=dv["spitz"], firsthoehe=dv["firsthoehe"],
+                          traufe=dv["traufe"], giebel=dv["giebel"], etage=self.app._etage)
+                dd._zbasis = zb
+                for nz in S.virtuelle_netze(dd):
+                    for (i, j) in nz.kanten:
+                        self._linie(nz.punkte[i], nz.punkte[j], gelb, 1, (4, 3), "vorschau")
+            except Exception:
+                pass
+        if self._modus == "decke" and len(pts) >= 3:
+            try:
+                d = Decke(pts, art=self.app._decke_art, dicke=self.app._decke_dicke,
+                          hoehe=self.app._decke_hoehe, etage=self.app._etage)
+                d._zbasis = zb
+                for nz in S.virtuelle_netze(d):
+                    for (i, j) in nz.kanten:
+                        self._linie(nz.punkte[i], nz.punkte[j], gelb, 1, (4, 3), "vorschau")
+            except Exception:
+                pass
+        if r and len(pts) >= 2:
+            a = pts[-2]
+            f = self.app._einh_faktor()
+            self._text3(((a[0] + r[0][0]) / 2, (a[1] + r[0][1]) / 2, 0.0),
+                        f"{math.hypot(r[0][0] - a[0], r[0][1] - a[1]) / f:.2f} {self.app.einheit.get()}",
+                        gelb, "vorschau")
+
+    def _bau_eingabe(self, text):
+        """Typed input for wall / room: 'x,y', '@dx,dy', 'length<angle' or a length in the
+        direction of the mouse. -> True if used."""
+        app = self.app
+        f = app._einh_faktor()
+        t = text.strip().lower()
+        pl = app.aktuelle_polylinie
+        try:
+            if "<" in t and pl:
+                l, w = t.split("<", 1)
+                L, W = float(l.replace(",", ".")) * f, math.radians(float(w.replace(",", ".")))
+                q = pl[-1]
+                p = (q[0] + L * math.cos(W), q[1] + L * math.sin(W))
+            else:
+                rel = t.startswith("@")
+                a = [v for v in re.split(r"[,;]\s*|\s+", t.lstrip("@")) if v]
+                if len(a) == 1 and pl and self._maus:          # length in the mouse direction
+                    r = self._bau_punkt(self._maus)
+                    q = pl[-1]
+                    dx, dy = (r[0][0] - q[0], r[0][1] - q[1]) if r else (1.0, 0.0)
+                    d = math.hypot(dx, dy) or 1.0
+                    L = float(a[0].replace(",", ".")) * f
+                    p = (q[0] + dx / d * L, q[1] + dy / d * L)
+                elif len(a) == 2:
+                    x, y = float(a[0].replace(",", ".")) * f, float(a[1].replace(",", ".")) * f
+                    if rel and pl:
+                        x, y = pl[-1][0] + x, pl[-1][1] + y
+                    p = (x, y)
+                else:
+                    raise ValueError
+        except ValueError:
+            self.info_var.set(tr("d3.msg.zahl"))
+            return True
+        app._zeichnen_werkzeug_anwenden(p[0], p[1])
+        self.zeichne()
+        return True
 
     def _raum_punkt(self, e):
         r = self._fang_raum(e)
@@ -1080,8 +1331,17 @@ class Ansicht3D(tk.Frame):
         if e is None or m not in self.MODI:
             return
         h = {"fang": None, "flaeche": None}
+        if m in BAU_OEFFNUNG or m == "wandverb":
+            self._hover = h
+            return
+        if m in BAU_PUNKTE or m == "treppe":
+            r = self._bau_punkt(e)
+            if r:
+                h["fang"] = (r[2], r[1])
+            self._hover = h
+            return
         erste = self._skiz is None
-        if m in ("bem", "pivot", "messen", "verschieben", "strecken"):
+        if m in ("bem", "pivot", "messen", "verschieben", "strecken", "drehen"):
             h["fang"] = self._fang_raum(e)
             fl = self._flaeche_unter(e) if self.zustand.get("auto", True) else None
             h["flaeche"] = fl[1] if fl else None
@@ -1189,7 +1449,7 @@ class Ansicht3D(tk.Frame):
                 return
             x, y = q[0], q[1]
             f = FARBEN["gelb"]
-            if art == "end":
+            if art in ("end", "achse"):
                 c.create_rectangle(x - 5, y - 5, x + 5, y + 5, outline=f, width=2, tags="hover")
             elif art == "mitte":
                 c.create_polygon(x, y - 6, x - 6, y + 5, x + 6, y + 5, outline=f, fill="",
@@ -1216,6 +1476,9 @@ class Ansicht3D(tk.Frame):
 
     def _modus_klick(self, e):
         m = self._modus
+        if m in BAU_MODI:
+            self._bau_klick(e)
+            return
         if m == "flaeche":
             r = S.flaeche_pick([x for x in self.app.elemente if self._sichtbar(x)], self.kamera,
                                *self._mitte(), e.x, e.y)
@@ -1228,6 +1491,10 @@ class Ansicht3D(tk.Frame):
             self._modus_ende()
             self.info_var.set(tr("d3.msg.ebene_gesetzt"))
             self.zeichne()
+        elif m == "kanal":
+            self._kanal_klick(e)
+        elif m == "kanalverb":
+            self._kanal_verb_klick(e)
         elif m in self.SKIZZEN:
             sk = self._skiz
             if sk is None and self.zustand.get("auto", True):
@@ -1245,6 +1512,8 @@ class Ansicht3D(tk.Frame):
                 r = math.hypot(p[0] - sk["pts"][0][0], p[1] - sk["pts"][0][1])
                 if r > 1e-6:
                     self._skizze_fertig("kreis", [sk["pts"][0][0], sk["pts"][0][1], r])
+            elif m in ("bogen", "ellipse", "spline"):
+                self._skizze_punkt(m, sk, p)
             elif m in ("rechteck", "linie"):
                 q = sk["pts"][0]
                 if m == "linie" and math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6:
@@ -1297,6 +1566,20 @@ class Ansicht3D(tk.Frame):
                 self.info_var.set(tr("d3.msg.verschieben_p2"))
             elif G.v_len(G.v_sub(p, sk["pts"][0])) > 1e-9:
                 self._punkt_verschieben_fertig(G.v_sub(p, sk["pts"][0]))
+            self.zeichne()
+        elif m == "drehen":
+            p = self._raum_punkt(e)
+            if p is None:
+                self.info_var.set(tr("d3.msg.keine_ebene"))
+                return
+            sk = self._skiz
+            if sk is None:
+                self._skiz = {"form": "drehen", "pts": [p]}
+                self.info_var.set(tr("d3.msg.drehen_p2"))
+            else:
+                w = self._dreh_winkel(sk["pts"][0], p)
+                if w is not None:
+                    self._drehen_fertig(sk["pts"][0], w)
             self.zeichne()
         elif m == "strecken":
             p = self._raum_punkt(e)
@@ -1431,6 +1714,87 @@ class Ansicht3D(tk.Frame):
         self.app.redraw()
         self.info_var.set(tr("d3.msg.bem_fertig", wert=b.wert_text(), einheit=self.app.einheit.get()))
 
+    # ---- cable ducts (3D prisms on the work plane) ------------------------
+    def _kanal_masse(self):
+        b, h = self.zustand.get("kanal") or (self.app._kanal_breite, self.app._kanal_hoehe)
+        return b, h
+
+    def _kanal_koerper(self, ebene, punkte, art, breite, hoehe):
+        daten = self.app._kanal_layer_daten()
+        return Koerper3D("prisma", profil=punkte, z0=0.0, hoehe=hoehe, ebene=ebene,
+                         bez=tr("kanal.bez." + art), kanal={"art": art, "breite": breite}, **daten)
+
+    def _kanal_klick(self, e):
+        """Each click after the first creates one straight duct piece (chain)."""
+        sk = self._skiz
+        if sk is None and self.zustand.get("auto", True):
+            fl = self._flaeche_unter(e)
+            if fl:
+                self.zustand["plane"] = {"ebene": fl[0], "pts": fl[1]}
+        p = self._lokal_punkt(e)
+        if p is None:
+            self.info_var.set(tr("d3.msg.keine_ebene"))
+            return
+        if sk is None:
+            self.app._kanal_layer_sicherstellen()
+            self._skiz = {"form": "kanal", "pts": [p], "maus": p, "koerper": []}
+            self.info_var.set(tr("d3.msg.kanal_weiter"))
+        else:
+            q = sk["pts"][-1]
+            if math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6:
+                b, h = self._kanal_masse()
+                self.app._snapshot()
+                sk["pts"].append(p)
+                for alt in sk.get("koerper", []):          # chain is rebuilt: corners butt-joined
+                    if alt in self.app.elemente:
+                        self.app.elemente.remove(alt)
+                neu = [self._kanal_koerper(self._ebene(), kanal_rechteck(a, c, b), "gerade", b, h)
+                       for a, c in kanal_kette(
+                           kanal_versatz(sk["pts"], self.zustand.get("kanal_ausr", "mitte"), b), b)]
+                self.app.elemente.extend(neu)
+                sk["koerper"] = neu
+                self.app.auswahl = [neu[-1]]
+                self.app.redraw()
+        self.zeichne()
+
+    def _kanal_verb_klick(self, e):
+        """Connect two duct bodies: click duct 1, then duct 2 -> fitting body."""
+        k = S.pick([x for x in self.app.elemente if self._sichtbar(x)], self.kamera,
+                   *self._mitte(), e.x, e.y)
+        if k is None or kanal_aus_koerper(k) is None:
+            self.info_var.set(tr("msg.kanal.keiner"))
+            return
+        sk = self._skiz
+        if sk is None:
+            self._skiz = {"form": "kanalverb", "pts": [], "el": k}
+            self.app.auswahl = [k]
+            self.info_var.set(tr("msg.kanal.verb_zweite"))
+            self.app.redraw()
+            self.zeichne()
+            return
+        a = sk["el"]
+        if k is a:
+            self.info_var.set(tr("msg.kanal.verb_andere"))
+            return
+        self._skiz = None
+        if not k.ebene or not a.ebene or any(abs(x - y) > 1e-6 for x, y in zip(a.ebene, k.ebene)):
+            self.info_var.set(tr("msg.kanal.andere_ebene"))
+            self.zeichne()
+            return
+        ka, kb = kanal_aus_koerper(a), kanal_aus_koerper(k)
+        r = kanal_formstueck(ka, kb)
+        if r is None:
+            self.info_var.set(tr("msg.kanal.kein_formstueck"))
+            self.zeichne()
+            return
+        neu = self._kanal_koerper(a.ebene, r["punkte"], r["art"], r["breite"], max(a.hoehe, k.hoehe))
+        self.app._snapshot()
+        self.app.elemente.append(neu)
+        self.app.auswahl = [neu]
+        self.app.redraw()
+        self.info_var.set(tr("msg.kanal.formstueck_" + r["art"]))
+        self.zeichne()
+
     def _skizze_fertig(self, form, daten):
         self.app._snapshot()
         sk = Skizze3D({"poly": "polylinie"}.get(form, form), self._ebene(), daten, **self._stil())
@@ -1440,9 +1804,49 @@ class Ansicht3D(tk.Frame):
         self.app.redraw()
         self.info_var.set(tr("d3.msg.skizze_fertig"))
 
+    def _skizze_punkt(self, m, sk, p):
+        """Next point of an arc (start, point on the arc, end), an ellipse (centre, end of the
+        first axis, point fixing the second axis) or a spline (any number of points, Enter ends)."""
+        pts = sk["pts"]
+        if m == "spline":
+            if math.hypot(p[0] - pts[-1][0], p[1] - pts[-1][1]) > 1e-6:
+                pts.append(p)
+            return
+        if math.hypot(p[0] - pts[-1][0], p[1] - pts[-1][1]) <= 1e-6:
+            return
+        pts.append(p)
+        if m == "bogen":
+            if len(pts) < 3:
+                self.info_var.set(tr("d3.msg.skizze_bogen_p3"))
+                return
+            if G.bogen_3punkt_profil(pts[0], pts[1], pts[2]):
+                self._skizze_fertig("bogen", [v for q in pts[:3] for v in (q[0], q[1])])
+            else:
+                del pts[2]
+                self.info_var.set(tr("d3.msg.skizze_kollinear"))
+            return
+        if len(pts) < 3:                                           # ellipse
+            self.info_var.set(tr("d3.msg.skizze_ellipse_p3"))
+            return
+        c, p1, p2 = pts[0], pts[1], pts[2]
+        a = math.hypot(p1[0] - c[0], p1[1] - c[1])
+        ux, uy = (p1[0] - c[0]) / a, (p1[1] - c[1]) / a
+        b = abs(-(p2[0] - c[0]) * uy + (p2[1] - c[1]) * ux)
+        if b < 1e-6:
+            del pts[2]
+            self.info_var.set(tr("d3.msg.skizze_kollinear"))
+            return
+        self._skizze_fertig("ellipse", [c[0], c[1], a, b, math.degrees(math.atan2(uy, ux)) % 360.0])
+
     def _skizze_abschliessen(self):
-        """Enter: closes a polyline sketch."""
+        """Enter: closes a polyline sketch / ends a spline."""
         sk = self._skiz
+        if self._bau_abschliessen():
+            return
+        if sk and sk["form"] == "spline" and len(sk["pts"]) >= 2:
+            self._skizze_fertig("spline", [list(p) for p in sk["pts"]])
+            self.zeichne()
+            return
         if sk and sk["form"] == "poly" and len(sk["pts"]) >= 3:
             self._skizze_fertig("poly", [list(p) for p in sk["pts"]])
             self.zeichne()
@@ -1452,6 +1856,12 @@ class Ansicht3D(tk.Frame):
     def _vorschau_zeichnen(self):
         sk, m = self._skiz, self._modus
         gelb = FARBEN["gelb"]
+        if m in BAU_PUNKTE:
+            self._bau_vorschau()
+            return
+        if m == "treppe":
+            self._treppe_vorschau()
+            return
         if self._platz is not None and self._platz.get("maus"):
             pl = self._platz
             p, fang = self._platz_pos(pl["maus"], pl)
@@ -1465,7 +1875,7 @@ class Ansicht3D(tk.Frame):
                     for nz in (body.netze() if hasattr(body, "netze") else [body.netz()]):
                         for (i, j) in nz.kanten:
                             self._linie(nz.punkte[i], nz.punkte[j], gelb, 1, (4, 3), "vorschau")
-        if not sk or not self._maus:
+        if not sk or not self._maus or sk["form"] == "kanalverb":
             return
         if sk["form"] == "verschieben":
             q = self._raum_punkt(self._maus)
@@ -1481,6 +1891,30 @@ class Ansicht3D(tk.Frame):
                 self._text3(G.v_mul(G.v_add(sk["pts"][0], q), 0.5),
                             f"{G.v_len(d) / self.app._einh_faktor():.2f} {self.app.einheit.get()}",
                             gelb, "vorschau")
+            return
+        if sk["form"] == "drehen":
+            q = self._raum_punkt(self._maus)
+            if q:
+                p0 = sk["pts"][0]
+                self._linie(p0, q, gelb, 1, (4, 3), "vorschau")
+                w = self._dreh_winkel(p0, q)
+                if w is not None:
+                    for el in self.app.auswahl:
+                        if not (hasattr(el, "drehen3") or hasattr(el, "drehen")):
+                            continue
+                        k = deepcopy(el)
+                        if hasattr(k, "drehen3"):
+                            k.drehen3(p0, S.ACHSEN["z"], w)
+                        else:
+                            k.drehen(p0[0], p0[1], w)
+                        if S.ist_3d(k):
+                            for nz in k.netze():
+                                for (i, j) in nz.kanten:
+                                    self._linie(nz.punkte[i], nz.punkte[j], gelb, 1, (4, 3), "vorschau")
+                        else:
+                            for zug, geschl in S.zuege3(k):
+                                self._polylinie(zug, gelb, 1, (4, 3), "vorschau", geschl)
+                    self._text3(q, f"{w:.2f}°", gelb, "vorschau")
             return
         if sk["form"] == "strecken":
             q = self._raum_punkt(self._maus)
@@ -1522,6 +1956,15 @@ class Ansicht3D(tk.Frame):
             return
         e = self._ebene()
         q0 = sk["pts"][0]
+        if sk["form"] == "kanal":
+            q = sk["pts"][-1]
+            if math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6:
+                b, h = self._kanal_masse()
+                vp = kanal_versatz(sk["pts"] + [p], self.zustand.get("kanal_ausr", "mitte"), b)
+                prof = kanal_rechteck(vp[-2], vp[-1], b)
+                self._polylinie([G.ebene_punkt(e, x, y) for x, y in prof], gelb, 1, (4, 3), "vorschau", True)
+                self._polylinie([G.ebene_punkt(e, x, y, h) for x, y in prof], gelb, 1, (4, 3), "vorschau", True)
+            return
         if sk["form"] == "kreis":
             r = math.hypot(p[0] - q0[0], p[1] - q0[1])
             prof = G.kreis_profil(q0[0], q0[1], r, 32)
@@ -1532,6 +1975,28 @@ class Ansicht3D(tk.Frame):
         elif sk["form"] == "rechteck":
             prof = G.rechteck_profil(q0[0], q0[1], p[0], p[1])
             self._polylinie([G.ebene_punkt(e, x, y) for x, y in prof], gelb, 1, (4, 3), "vorschau", True)
+        elif sk["form"] == "bogen":
+            prof = G.bogen_3punkt_profil(q0, sk["pts"][1], p) if len(sk["pts"]) >= 2 else []
+            if not prof:
+                prof = [q0, p] if len(sk["pts"]) < 2 else [q0, sk["pts"][1], p]
+            self._polylinie([G.ebene_punkt(e, x, y) for x, y in prof], gelb, 1, (4, 3), "vorschau")
+        elif sk["form"] == "ellipse":
+            a = math.hypot(sk["pts"][-1][0] - q0[0], sk["pts"][-1][1] - q0[1]) if len(sk["pts"]) >= 2 else 0
+            if len(sk["pts"]) < 2 or a < 1e-6:
+                self._linie(G.ebene_punkt(e, q0[0], q0[1]), G.ebene_punkt(e, p[0], p[1]), gelb, 1,
+                            (4, 3), "vorschau")
+            else:
+                p1 = sk["pts"][1]
+                ux, uy = (p1[0] - q0[0]) / a, (p1[1] - q0[1]) / a
+                b = abs(-(p[0] - q0[0]) * uy + (p[1] - q0[1]) * ux)
+                if b > 1e-6:
+                    sk_el = Skizze3D("ellipse", e, [q0[0], q0[1], a, b, math.degrees(math.atan2(uy, ux))])
+                    self._polylinie([G.ebene_punkt(e, x, y) for x, y in sk_el.profil()], gelb, 1,
+                                    (4, 3), "vorschau", True)
+        elif sk["form"] == "spline":
+            pts = sk["pts"] + [p]
+            prof = Skizze3D("spline", e, [list(q) for q in pts]).profil() or pts
+            self._polylinie([G.ebene_punkt(e, x, y) for x, y in prof], gelb, 1, (4, 3), "vorschau")
         else:
             pts = [G.ebene_punkt(e, x, y) for x, y in sk["pts"] + [p]]
             self._polylinie(pts, gelb, 1, (4, 3), "vorschau")
@@ -1658,10 +2123,10 @@ class Ansicht3D(tk.Frame):
         r = (min(d["x"], e.x), min(d["y"], e.y), max(d["x"], e.x), max(d["y"], e.y))
         for el in S.auswahl_im_rahmen([x for x in self.app.elemente if self._sichtbar(x)],
                                       self.kamera, *self._mitte(), r, kreuz):
-            for nz in (el.netze() if S.ist_3d(el) else []):
+            for nz in S.netze_von(el):
                 for (i, j) in nz.kanten:
                     self._linie(nz.punkte[i], nz.punkte[j], FARBEN["magenta"], 2, None, "rahmen")
-            for zug, geschl in ([] if S.ist_3d(el) else S.zuege3(el)):
+            for zug, geschl in ([] if S.hat_netze(el) else S.zuege3(el)):
                 self._polylinie(zug, FARBEN["magenta"], 2, None, "rahmen", geschl)
 
     def on_los(self, e):
@@ -1763,7 +2228,8 @@ class Ansicht3D(tk.Frame):
         if self._platz is not None:
             self._platz["maus"] = e
             self.zeichne()
-        elif self._skiz is not None:
+        elif (self._skiz is not None or (self._modus in BAU_PUNKTE and self.app.aktuelle_polylinie)
+              or (self._modus == "treppe" and self.app.letzter_punkt is not None)):
             self.zeichne()
         elif self._modus in self.MODI:
             self._hover_zeichnen()
@@ -1855,6 +2321,28 @@ class Ansicht3D(tk.Frame):
         'x,y' on the work plane; then circle: radius, rectangle: 'width,height' (or 'width x
         height'), line: 'length' or 'length<angle', polyline: 'x,y' or '@dx,dy'. -> True if used."""
         m = self._modus
+        if m in BAU_PUNKTE:
+            return self._bau_eingabe(text)
+        if m == "drehen":
+            sk = self._skiz
+            zahl = self._zahl_tippen(text)
+            if sk is not None and zahl is not None:            # typed angle (degrees, CCW)
+                self.wert_var.set("")
+                self._drehen_fertig(sk["pts"][0], zahl)
+                return True
+            if sk is None:                                     # typed base point "x,y[,z]"
+                try:
+                    f = self.app._einh_faktor()
+                    a = [float(v.replace(",", ".")) * f for v in re.split(r"[;\s]+", text.strip()) if v]
+                    if len(a) in (2, 3):
+                        self._skiz = {"form": "drehen", "pts": [tuple(a) + ((0.0,) if len(a) == 2 else ())]}
+                        self.info_var.set(tr("d3.msg.drehen_p2"))
+                        self.zeichne()
+                        return True
+                except ValueError:
+                    pass
+            self.info_var.set(tr("d3.msg.zahl"))
+            return True
         if (m == "strecken" and self._skiz and self._skiz.get("form") == "strecken"
                 and self._zahl_tippen(text) is not None):
             # typed stretch distance along the axis of the current mouse direction (default Z)
@@ -1891,7 +2379,7 @@ class Ansicht3D(tk.Frame):
                 p = (float(a[0].replace(",", ".")) * f, float(a[1].replace(",", ".")) * f)
                 self._skiz = {"form": m, "pts": [p], "maus": p}
                 self.info_var.set(tr("d3.msg.skizze_" + m))
-            elif m == "poly":
+            elif m in ("poly", "spline", "bogen", "ellipse"):
                 rel = t.startswith("@")
                 a = [v for v in re.split(r"[,;]\s*|\s+", t.lstrip("@")) if v]
                 if len(a) != 2:
@@ -1899,7 +2387,10 @@ class Ansicht3D(tk.Frame):
                 x, y = float(a[0].replace(",", ".")) * f, float(a[1].replace(",", ".")) * f
                 if rel:
                     x, y = sk["pts"][-1][0] + x, sk["pts"][-1][1] + y
-                sk["pts"].append((x, y))
+                if m == "poly":
+                    sk["pts"].append((x, y))
+                else:
+                    self._skizze_punkt(m, sk, (x, y))
             elif m == "linie" and "<" in t:
                 l, w = t.split("<", 1)
                 L, W = zahl(l), math.radians(float(w.strip().replace(",", ".")))
@@ -2029,7 +2520,14 @@ class Ansicht3D(tk.Frame):
         self._erzeuge(pl["art"], pl["par"], pos)
 
     def abbrechen(self):
-        if self._skiz is not None:
+        if self._modus == "treppe" and self.app.letzter_punkt is not None:
+            self.app.letzter_punkt = None
+            self.zeichne()
+        elif self._modus in BAU_PUNKTE and self.app.aktuelle_polylinie:
+            self.app.aktuelle_polylinie = []
+            self.app.letzter_punkt = None
+            self.zeichne()
+        elif self._skiz is not None:
             self._skiz = None
             self.zeichne()
         elif self._modus is not None:
@@ -2067,12 +2565,12 @@ class Ansicht3D(tk.Frame):
         self.zeichne()
         self.info_var.set(tr("d3.msg.loch_erzeugt") if n else tr("d3.msg.loch_ausserhalb"))
 
-    def drehen_dialog(self):
-        """Rotate the selection about X, Y or Z through the manipulator origin."""
+    def drehen_dialog(self, nur_z=False):
+        """Rotate the selection about X, Y or Z (nur_z: only Z) through the manipulator origin."""
         if not self.app.auswahl:
             self.info_var.set(tr("d3.msg.nichts_drehbar"))
             return
-        dlg = DrehDialog(self.app.root)
+        dlg = DrehDialog(self.app.root, nur_z=nur_z)
         self.app.root.wait_window(dlg)
         if not dlg.result:
             return
@@ -2219,8 +2717,16 @@ class Ansicht3D(tk.Frame):
             m.add_command(label=tr("d3.ctx.kopieren"), command=self._ctx_kopieren)
             m.add_command(label=tr("d3.ctx.kopieren_bp"),
                           command=lambda: self.punkt_verschieben(True))
+            m.add_command(label=tr("d3.ctx.drehen"), command=self.punkt_drehen)
+            m.add_command(label=tr("d3.ctx.drehen3d"), command=self.drehen_dialog)
             if len([x for x in self.app.auswahl if S.ist_3d(x)]) >= 2:
                 m.add_command(label=tr("d3.ctx.verschmelzen"), command=self.verschmelzen)
+            if any(isinstance(x, Oeffnung) for x in self.app.auswahl):
+                m.add_command(label=tr("menu.wand.spiegeln"),
+                              command=lambda: self._ctx_oeffnung("spiegeln"))
+                if any(isinstance(x, Oeffnung) and x.art == "tuer" for x in self.app.auswahl):
+                    m.add_command(label=tr("menu.wand.umkehren"),
+                                  command=lambda: self._ctx_oeffnung("umkehren"))
             m.add_command(label=tr("d3.ctx.layer_aus"), command=self._ctx_layer_aus)
             m.add_command(label=tr("d3.ctx.loeschen"), command=self._ctx_loeschen)
             m.add_separator()
@@ -2234,6 +2740,10 @@ class Ansicht3D(tk.Frame):
         else:
             self.app.eigenschaften_fenster()
         self.app.redraw()
+        self.zeichne()
+
+    def _ctx_oeffnung(self, was):
+        self.app._oeffnung_umschalten(was)
         self.zeichne()
 
     def _ctx_layer_aus(self):
@@ -2365,20 +2875,36 @@ class Ansicht3DMixin:
             self.werkzeuge_fuer_3d()
             return
         w = self._ansicht3d
+        melden = getattr(self, "_kachel_3d_gemeldet", None)     # tiles (ui/kacheln.py)
         if an and w is None:
-            w = Ansicht3D(self)
+            # in the drawing area's place (in a tile: in that tile only)
+            w = Ansicht3D(self, self.canvas.master)
             self._ansicht3d = w
             w.pack(fill=tk.BOTH, expand=True, before=self.canvas)
             self.canvas.pack_forget()
+            if melden:
+                melden(w)
             w.after(60, w.einpassen)
             self.ansicht3d_werkzeug(beim_oeffnen=True)
         elif not an and w is not None:
-            self.canvas.pack(fill=tk.BOTH, expand=True, before=w)
             self._ansicht3d = None
-            w.destroy()
-            self.redraw()
+            try:
+                self.canvas.pack(fill=tk.BOTH, expand=True, before=w)
+                if melden:
+                    melden(None)
+                w.destroy()
+            except Exception:
+                import traceback
+                traceback.print_exc()
+            try:
+                self.redraw()
+            except Exception:
+                import traceback
+                traceback.print_exc()
         self._3d_var_holen().set(an)
+        # the 2D-only tool buttons must come back even if closing the 3D view had a problem
         self.werkzeuge_fuer_3d()
+        self.root.after_idle(self.werkzeuge_fuer_3d)
 
     def _ansicht3d_aus_fenster(self):
         w = self._ansicht3d

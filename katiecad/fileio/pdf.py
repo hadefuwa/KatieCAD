@@ -14,7 +14,7 @@ from katiecad.ui import meldung as messagebox
 from katiecad.model.core import (
     ZEICHNUNGSFORMATE, MASSSTAEBE, LINIENTYPEN, PdfSeite,
     Text, Bemassung, Viewport, schrift_fett, schrift_name,
-    Linie, Rechteck, Polylinie, Kreis, Bogen, Wand, Oeffnung, Raum, wand_verknuepfen,
+    Linie, Rechteck, Polylinie, Kreis, Bogen, Wand, Oeffnung, Kabelkanal, Raum, wand_verknuepfen,
     BlockReferenz, Schraffur, Bild, Querverweis, Verbindungspunkt,
     Verbindung, ElektroMaske, Klemme, Koordinatenfeld, Kabel,
     pdf_mehrseitig,
@@ -59,8 +59,8 @@ def _prims(el, skala, einh_faktor, dezimalkomma):
                        (el.x2, el.y2), (el.x1, el.y2)], True)]
     if isinstance(el, Raum):
         return el.prims(dezimalkomma)
-    if isinstance(el, (Wand, Oeffnung)):
-        fl = [("f", q) for q in el.flaechen()] if isinstance(el, Wand) else []
+    if isinstance(el, (Wand, Oeffnung, Kabelkanal)):
+        fl = [("f", q) for q in el.flaechen()] if isinstance(el, (Wand, Kabelkanal)) else []
         return fl + [("l", pl, c) for pl, c in el.prims()]
     if isinstance(el, Polylinie):
         return [("l", list(el.punkte), el.geschlossen)] if len(el.punkte) >= 2 else []
@@ -332,10 +332,10 @@ def pdf_senden(pfad, drucken):
         if sys.platform.startswith("win"):
             os.startfile(pfad, "print" if drucken else "open")
         elif sys.platform == "darwin":
-            subprocess.run(["lpr", pfad] if drucken else ["open", pfad],
+            subprocess.run(["lpr", os.path.abspath(pfad)] if drucken else ["open", os.path.abspath(pfad)],
                            check=True)
         else:
-            subprocess.run(["lpr", pfad] if drucken else ["xdg-open", pfad],
+            subprocess.run(["lpr", os.path.abspath(pfad)] if drucken else ["xdg-open", os.path.abspath(pfad)],
                            check=True)
     except Exception as ex:
         messagebox.showwarning(

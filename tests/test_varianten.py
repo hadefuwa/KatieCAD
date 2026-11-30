@@ -106,4 +106,48 @@ check(a.layers["E-DEVICES"].farbe == "#ff0000" and a.layers["F-Pieces"].farbe ==
 a.layers["F-Pieces"].farbe = "#00ff00"; a._block_layer_sicherstellen("E-DEVICES", _dd)
 check(a.layers["F-Pieces"].farbe == "#00ff00", "vorhandene Layer bleiben unveraendert")
 
+# Menue auf dem zweiten Monitor bleibt auf diesem Monitor (nicht auf dem Hauptbildschirm)
+from katiecad.ui.menuleiste import menue_position
+hs = (0, 0, 1920, 1080)
+m2r = (1920, 0, 3840, 1080)           # zweiter Monitor rechts
+m2l = (-1920, 0, 0, 1080)             # zweiter Monitor links
+check(menue_position(2000, 30, 200, 600, m2r) == (2000, 30), "Monitor rechts: Position bleibt")
+check(menue_position(3800, 30, 200, 600, m2r) == (3640, 30), "Monitor rechts: am Rand begrenzt")
+check(menue_position(-1900, 30, 200, 600, m2l) == (-1900, 30), "Monitor links: negative Koordinaten")
+check(menue_position(1800, 900, 200, 600, hs) == (1720, 480), "Hauptmonitor wie bisher")
+check(menue_position(1850, 100, 200, 300, hs, links_von=1800) == (1600, 100), "Untermenue links vom Elternmenue")
+
+# Sprengen: Attribute bleiben Attribute
+_bd = core.BlockDefinition("Sp", (0, 0), [core.Kreis(0, 0, 5),
+        core.AttributDefinition(10, 0, tag="IND", wert="X", hoehe=2.5),
+        core.AttributDefinition(10, 5, tag="LEER", wert="")])
+_br = core.BlockReferenz(100, 50, "Sp", _bd.elemente, winkel=90)
+_br.setze_attribute({"IND": "-XD1"})
+_sp = _br.sprengen()
+_ad = [e for e in _sp if isinstance(e, core.AttributDefinition)]
+check(len(_sp) == 3 and len(_ad) == 2, "Sprengen: Kreis + zwei Attributdefinitionen")
+check(_ad[0].tag == "IND" and _ad[0].wert == "-XD1" and abs(_ad[0].hoehe - 2.5) < 1e-9, "Attribut: Tag, aktueller Wert als Vorgabe, Hoehe")
+check(abs(_ad[0].x - 100) < 1e-6 and abs(_ad[0].y - 60) < 1e-6, "Attribut: Position gedreht + verschoben")
+check(_ad[1].tag == "LEER", "leeres Attribut geht nicht verloren")
+_neu = core.BlockReferenz(0, 0, "Neu", _sp)
+check(set(_neu.attribute) == {"IND", "LEER"}, "gesprengte Elemente koennen wieder Block werden")
+
+# Grip drag of a line end: intersection snap with a crossing line
+class _V:
+    def __init__(s, v): s.v = v
+    def get(s): return s.v
+_modi = {k: _V(k in ("endpunkt", "schnittpunkt")) for k in
+         ("endpunkt", "mittelpunkt", "zentrum", "quadrant", "schnittpunkt", "naechster", "lot")}
+_a = types.SimpleNamespace(osnap_modi=_modi, layers={})
+for _n in dir(A.CadApp):
+    if _n.startswith("_") and not _n.startswith("__") and callable(getattr(A.CadApp, _n)):
+        setattr(_a, _n, types.MethodType(getattr(A.CadApp, _n), _a))
+_l1, _l2 = core.Linie(0, 0, 100, 100), core.Linie(0, 100, 100, 0)
+_a._snap_ausschluss = _l1; _a._griff_drag_el = _l1; _a._griff_drag_id = "p2"
+_r = _a._finde_snap_in_liste([_l1, _l2], 52, 51, 5, None)
+check(_r is not None and _r[2] == "schnittpunkt" and abs(_r[0] + _r[1] - 100) < 1e-6,
+      "Griff-Ziehen: Schnittpunktfang mit kreuzender Linie")
+_a._griff_drag_el = None
+check(_a._finde_snap_in_liste([_l1, _l2], 52, 51, 5, None) is None, "ohne Griff-Ziehen kein Fang der eigenen Linie")
+
 print(f"test_varianten - OK ({ok} Pruefungen)")

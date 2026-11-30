@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-katiecad/ui/icons.py - Toolbar icons drawn by code (MIT).
+katiecad/ui/icons.py - Toolbar icons drawn by code (BSD-3-Clause).
 
 Simple line pictograms, rendered with Pillow at 8x size and scaled down
 (smooth edges, no image files needed). `icon_png(name, farbe)` returns
@@ -89,10 +89,30 @@ def _zeichne(name, d, c, f):
         L([(28, 30), (72, 30)], 5); L([(28, 54), (72, 54)], 5)
         L([(28, 38), (72, 38)], 3); L([(28, 46), (72, 46)], 3)
         L([(28, 30), (28, 54)], 5); L([(72, 30), (72, 54)], 5)
+    elif name == "durchbruch":
+        L([(10, 30), (34, 30)], 5); L([(10, 54), (34, 54)], 5)
+        L([(66, 30), (90, 30)], 5); L([(66, 54), (90, 54)], 5)
+        L([(34, 22), (34, 62)], 5); L([(66, 22), (66, 62)], 5)
     elif name == "wandverb":
         L([(14, 14), (14, 60), (62, 60)], 6); L([(34, 14), (34, 40), (62, 40)], 6)
         L([(14, 14), (34, 14)], 5); L([(62, 40), (62, 60)], 5)
         L([(70, 50), (90, 50)], 4); L([(82, 42), (90, 50), (82, 58)], 4)
+    elif name == "kanal":
+        L([(10, 38), (90, 38)], 6); L([(10, 62), (90, 62)], 6)
+        L([(10, 38), (10, 62)], 5); L([(90, 38), (90, 62)], 5); L([(50, 44), (50, 56)], 4)
+    elif name == "kanalverb":
+        L([(10, 24), (56, 24), (56, 90)], 5); L([(10, 46), (34, 46), (34, 90)], 5)
+        L([(10, 24), (10, 46)], 5); L([(56, 90), (34, 90)], 5)
+        L([(66, 50), (90, 50)], 4); L([(82, 42), (90, 50), (82, 58)], 4)
+    elif name == "treppe":
+        L([(10, 82), (30, 82), (30, 64), (50, 64), (50, 46), (70, 46), (70, 28), (90, 28)], 5)
+        L([(10, 82), (10, 82)], 5); L([(90, 28), (90, 82), (10, 82)], 4)
+    elif name == "dach":
+        L([(8, 56), (50, 20), (92, 56)], 6); L([(50, 20), (50, 56)], 4)
+        L([(22, 56), (22, 82), (78, 82), (78, 56)], 5)
+    elif name == "decke":
+        L([(10, 40), (50, 24), (90, 40), (50, 56), (10, 40)], 5)
+        L([(10, 40), (10, 54), (50, 70), (50, 56)], 5); L([(90, 40), (90, 54), (50, 70)], 5)
     elif name == "raum":
         L([(14, 18), (86, 18), (86, 82), (14, 82), (14, 18)], 5)
         L([(30, 40), (70, 40)], 5); L([(30, 54), (62, 54)], 4); L([(30, 68), (54, 68)], 4)
@@ -293,7 +313,7 @@ def _zeichne(name, d, c, f):
 
 
 NAMEN = ("auswahl", "linie", "polylinie", "kreis", "bogen", "ellipse", "spline",
-         "rechteck", "text", "bemassung", "stutzen", "brechen", "wand", "tuer", "fenster", "wandverb", "raum",
+         "rechteck", "text", "bemassung", "stutzen", "brechen", "wand", "tuer", "fenster", "durchbruch", "wandverb", "raum", "decke", "dach", "treppe", "kanal", "kanalverb",
          "vpunkt", "verbindung", "querverweis", "maske", "klemme", "kabel",
          "koordinatenfeld", "suchen", "zoom_plus", "zoom_minus",
          "zoom_grenzen", "reset", "ftext", "laenge", "manip",

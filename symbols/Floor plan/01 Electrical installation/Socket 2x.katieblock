@@ -15,8 +15,21 @@
         "linientyp": "Volllinie (schmal)",
         "eig_farbe": false,
         "staerke": 0.35,
-        "cx": -94.99999999997817,
-        "cy": -274.51557910667407,
+        "cx": -99.99999999998909,
+        "cy": -275.10190035492064,
+        "r": 100.10190035492064,
+        "start": 2.5854798995169337,
+        "ende": 177.41452010048147
+      },
+      {
+        "typ": "bogen",
+        "layer": "F-Pieces",
+        "farbe": "#c29bff",
+        "linientyp": "Volllinie (schmal)",
+        "eig_farbe": false,
+        "staerke": 0.35,
+        "cx": 99.99999999998909,
+        "cy": -275.1019003549234,
         "r": 100.10190035492064,
         "start": 2.5854798995169337,
         "ende": 177.41452010048147
@@ -32,31 +45,6 @@
         "y1": -175.0,
         "x2": 0.0,
         "y2": 0.0
-      },
-      {
-        "typ": "bogen",
-        "layer": "F-Pieces",
-        "farbe": "#c29bff",
-        "linientyp": "Volllinie (schmal)",
-        "eig_farbe": false,
-        "staerke": 0.35,
-        "cx": 105.0,
-        "cy": -274.5155791066768,
-        "r": 100.10190035492064,
-        "start": 2.5854798995169337,
-        "ende": 177.41452010048147
-      },
-      {
-        "typ": "linie",
-        "layer": "F-Pieces",
-        "farbe": "#c29bff",
-        "linientyp": "Volllinie (schmal)",
-        "eig_farbe": false,
-        "staerke": 0.35,
-        "x1": -99.99999999998909,
-        "y1": -174.99999999999864,
-        "x2": 99.99999999998909,
-        "y2": -175.00000000000136
       },
       {
         "typ": "attdef",
@@ -76,6 +64,18 @@
         "prompt": "DEVICE",
         "wert": "-X",
         "sichtbar": true
+      },
+      {
+        "typ": "linie",
+        "layer": "0",
+        "farbe": "#c29bff",
+        "linientyp": "Volllinie (schmal)",
+        "eig_farbe": false,
+        "staerke": 0.35,
+        "x1": -199.99999999997817,
+        "y1": -175.0,
+        "x2": 199.99999999997817,
+        "y2": -175.0
       }
     ],
     "varianten": [
@@ -89,8 +89,21 @@
             "linientyp": "Volllinie (schmal)",
             "eig_farbe": false,
             "staerke": 0.35,
-            "cx": -94.99999999997817,
-            "cy": -274.51557910667407,
+            "cx": -99.99999999998909,
+            "cy": -275.10190035492064,
+            "r": 100.10190035492064,
+            "start": 2.5854798995169337,
+            "ende": 177.41452010048147
+          },
+          {
+            "typ": "bogen",
+            "layer": "F-Pieces",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "cx": 99.99999999998909,
+            "cy": -275.1019003549234,
             "r": 100.10190035492064,
             "start": 2.5854798995169337,
             "ende": 177.41452010048147
@@ -106,31 +119,6 @@
             "y1": -175.0,
             "x2": 0.0,
             "y2": 0.0
-          },
-          {
-            "typ": "bogen",
-            "layer": "F-Pieces",
-            "farbe": "#c29bff",
-            "linientyp": "Volllinie (schmal)",
-            "eig_farbe": false,
-            "staerke": 0.35,
-            "cx": 105.0,
-            "cy": -274.5155791066768,
-            "r": 100.10190035492064,
-            "start": 2.5854798995169337,
-            "ende": 177.41452010048147
-          },
-          {
-            "typ": "linie",
-            "layer": "F-Pieces",
-            "farbe": "#c29bff",
-            "linientyp": "Volllinie (schmal)",
-            "eig_farbe": false,
-            "staerke": 0.35,
-            "x1": -99.99999999998909,
-            "y1": -174.99999999999864,
-            "x2": 99.99999999998909,
-            "y2": -175.00000000000136
           },
           {
             "typ": "attdef",
@@ -150,6 +138,18 @@
             "prompt": "DEVICE",
             "wert": "-X",
             "sichtbar": true
+          },
+          {
+            "typ": "linie",
+            "layer": "0",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": -199.99999999997817,
+            "y1": -175.0,
+            "x2": 199.99999999997817,
+            "y2": -175.0
           }
         ]
       },
@@ -157,54 +157,16 @@
         "name": "B",
         "elemente": [
           {
-            "typ": "bogen",
-            "layer": "F-Pieces",
-            "farbe": "#c29bff",
-            "linientyp": "Volllinie (schmal)",
-            "eig_farbe": false,
-            "staerke": 0.35,
-            "cx": 274.51557910667384,
-            "cy": -94.99999999997817,
-            "r": 100.10190035492064,
-            "start": 92.58547989951694,
-            "ende": 267.41452010048147
-          },
-          {
             "typ": "linie",
             "layer": "F-Pieces",
             "farbe": "#c29bff",
             "linientyp": "Volllinie (schmal)",
             "eig_farbe": false,
             "staerke": 0.35,
-            "x1": 174.99999999999977,
+            "x1": 175.0,
             "y1": 0.0,
             "x2": 0.0,
             "y2": 0.0
-          },
-          {
-            "typ": "bogen",
-            "layer": "F-Pieces",
-            "farbe": "#c29bff",
-            "linientyp": "Volllinie (schmal)",
-            "eig_farbe": false,
-            "staerke": 0.35,
-            "cx": 274.51557910667657,
-            "cy": 105.0,
-            "r": 100.10190035492064,
-            "start": 92.58547989951694,
-            "ende": 267.41452010048147
-          },
-          {
-            "typ": "linie",
-            "layer": "F-Pieces",
-            "farbe": "#c29bff",
-            "linientyp": "Volllinie (schmal)",
-            "eig_farbe": false,
-            "staerke": 0.35,
-            "x1": 174.9999999999984,
-            "y1": -99.99999999998909,
-            "x2": 175.00000000000114,
-            "y2": 99.99999999998909
           },
           {
             "typ": "attdef",
@@ -224,12 +186,7 @@
             "prompt": "DEVICE",
             "wert": "-X",
             "sichtbar": true
-          }
-        ]
-      },
-      {
-        "name": "C",
-        "elemente": [
+          },
           {
             "typ": "bogen",
             "layer": "F-Pieces",
@@ -237,12 +194,42 @@
             "linientyp": "Volllinie (schmal)",
             "eig_farbe": false,
             "staerke": 0.35,
-            "cx": 94.99999999997817,
-            "cy": 274.5155791066736,
+            "cx": 275.1019003549209,
+            "cy": -99.99999999998909,
             "r": 100.10190035492064,
-            "start": 182.58547989951694,
-            "ende": 357.41452010048147
+            "start": 92.58547989951694,
+            "ende": 267.41452010048147
           },
+          {
+            "typ": "bogen",
+            "layer": "F-Pieces",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "cx": 275.1019003549236,
+            "cy": 99.99999999998909,
+            "r": 100.10190035492064,
+            "start": 92.58547989951694,
+            "ende": 267.41452010048147
+          },
+          {
+            "typ": "linie",
+            "layer": "0",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": 175.0,
+            "y1": -199.99999999997817,
+            "x2": 175.0,
+            "y2": 199.99999999997817
+          }
+        ]
+      },
+      {
+        "name": "C",
+        "elemente": [
           {
             "typ": "linie",
             "layer": "F-Pieces",
@@ -254,31 +241,6 @@
             "y1": 175.0,
             "x2": 0.0,
             "y2": 0.0
-          },
-          {
-            "typ": "bogen",
-            "layer": "F-Pieces",
-            "farbe": "#c29bff",
-            "linientyp": "Volllinie (schmal)",
-            "eig_farbe": false,
-            "staerke": 0.35,
-            "cx": -105.0,
-            "cy": 274.51557910667634,
-            "r": 100.10190035492064,
-            "start": 182.58547989951694,
-            "ende": 357.41452010048147
-          },
-          {
-            "typ": "linie",
-            "layer": "F-Pieces",
-            "farbe": "#c29bff",
-            "linientyp": "Volllinie (schmal)",
-            "eig_farbe": false,
-            "staerke": 0.35,
-            "x1": 99.99999999998909,
-            "y1": 174.99999999999818,
-            "x2": -99.99999999998909,
-            "y2": 175.0000000000009
           },
           {
             "typ": "attdef",
@@ -298,12 +260,7 @@
             "prompt": "DEVICE",
             "wert": "-X",
             "sichtbar": true
-          }
-        ]
-      },
-      {
-        "name": "D",
-        "elemente": [
+          },
           {
             "typ": "bogen",
             "layer": "F-Pieces",
@@ -311,12 +268,42 @@
             "linientyp": "Volllinie (schmal)",
             "eig_farbe": false,
             "staerke": 0.35,
-            "cx": -274.5155791066736,
-            "cy": 94.99999999997817,
+            "cx": 99.99999999998909,
+            "cy": 275.10190035492064,
             "r": 100.10190035492064,
-            "start": 272.58547989951694,
-            "ende": 87.41452010048147
+            "start": 182.58547989951694,
+            "ende": 357.41452010048147
           },
+          {
+            "typ": "bogen",
+            "layer": "F-Pieces",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "cx": -99.99999999998909,
+            "cy": 275.1019003549234,
+            "r": 100.10190035492064,
+            "start": 182.58547989951694,
+            "ende": 357.41452010048147
+          },
+          {
+            "typ": "linie",
+            "layer": "0",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": 199.9999999999784,
+            "y1": 175.0,
+            "x2": -199.99999999997817,
+            "y2": 175.0
+          }
+        ]
+      },
+      {
+        "name": "D",
+        "elemente": [
           {
             "typ": "linie",
             "layer": "F-Pieces",
@@ -328,31 +315,6 @@
             "y1": 0.0,
             "x2": 0.0,
             "y2": 0.0
-          },
-          {
-            "typ": "bogen",
-            "layer": "F-Pieces",
-            "farbe": "#c29bff",
-            "linientyp": "Volllinie (schmal)",
-            "eig_farbe": false,
-            "staerke": 0.35,
-            "cx": -274.51557910667634,
-            "cy": -105.0,
-            "r": 100.10190035492064,
-            "start": 272.58547989951694,
-            "ende": 87.41452010048147
-          },
-          {
-            "typ": "linie",
-            "layer": "F-Pieces",
-            "farbe": "#c29bff",
-            "linientyp": "Volllinie (schmal)",
-            "eig_farbe": false,
-            "staerke": 0.35,
-            "x1": -174.99999999999818,
-            "y1": 99.99999999998909,
-            "x2": -175.0000000000009,
-            "y2": -99.99999999998909
           },
           {
             "typ": "attdef",
@@ -372,6 +334,44 @@
             "prompt": "DEVICE",
             "wert": "-X",
             "sichtbar": true
+          },
+          {
+            "typ": "bogen",
+            "layer": "F-Pieces",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "cx": -275.10190035492064,
+            "cy": 99.99999999998909,
+            "r": 100.10190035492064,
+            "start": 272.58547989951694,
+            "ende": 87.41452010048147
+          },
+          {
+            "typ": "bogen",
+            "layer": "F-Pieces",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "cx": -275.1019003549234,
+            "cy": -99.99999999998909,
+            "r": 100.10190035492064,
+            "start": 272.58547989951694,
+            "ende": 87.41452010048147
+          },
+          {
+            "typ": "linie",
+            "layer": "0",
+            "farbe": "#c29bff",
+            "linientyp": "Volllinie (schmal)",
+            "eig_farbe": false,
+            "staerke": 0.35,
+            "x1": -175.0,
+            "y1": 199.99999999997817,
+            "x2": -175.0,
+            "y2": -199.99999999997817
           }
         ]
       }

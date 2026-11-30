@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-katiecad/ui/menuleiste.py - Own menu bar for Linux/X11 and Windows (MIT).
+katiecad/ui/menuleiste.py - Own menu bar for Linux/X11 and Windows (BSD-3-Clause).
 
 Why: the native Tk menu bar grabs mouse and keyboard. On X11/XWayland
 (GNOME) this grab is not honoured: after switching to another application
@@ -14,16 +14,31 @@ model: this class only reads their entries (label, accelerator, state,
 check marks) and calls `menu.invoke(index)`.
 """
 
+import sys
 import tkinter as tk
 import tkinter.font as tkfont
 
 
 class _Pop:
     """One drop-down (or sub-menu) window with its rows."""
-    __slots__ = ("pop", "zeilen", "aktiv", "ebene")
+    __slots__ = ("pop", "zeilen", "aktiv", "ebene", "anz", "cv", "ys")
 
     def __init__(self, pop, ebene):
         self.pop, self.zeilen, self.aktiv, self.ebene = pop, [], None, ebene
+        self.cv, self.ys = None, []   # canvas; per row (y0, y1)
+        self.anz = []      # per row: [bg, fg, mark] as currently shown (only changes are sent to Tk)
+
+
+def menue_position(x, y, br, ho, bereich, links_von=None):
+    """Position of a pop-up of size (br, ho) wanted at (x, y), kept inside the monitor area
+    (left, top, right, bottom); a sub menu goes to the left of its parent (links_von) when
+    there is no room on the right."""
+    l, t, r, b = bereich
+    if links_von is not None and x + br > r:
+        x = links_von - br
+    x = max(l, min(x, r - br))
+    y = max(t, min(y, b - ho))
+    return x, y
 
 
 class MenuLeiste(tk.Frame):
@@ -88,6 +103,31 @@ class MenuLeiste(tk.Frame):
                     self._cache[i] = self._pop_bauen(self._eintraege[i][1], 0)
                 except tk.TclError:
                     return
+        # sub-menus too (building a window lazily on first hover is what felt slow)
+        for i in range(len(self._eintraege)):
+            if not self._sub_vorbauen(self._cache.get(i)):
+                return
+
+    def _sub_vorbauen(self, p, tiefe=0):
+        """Builds the sub-menu windows below p (recursively). False on error."""
+        if p is None or tiefe > 4:
+            return True
+        for _y, idx, _st, _w, menu in list(p.zeilen):
+            try:
+                if menu.type(idx) != "cascade":
+                    continue
+                ziel = self.nametowidget(menu.entrycget(idx, "menu"))
+            except (tk.TclError, KeyError):
+                continue
+            k = str(ziel)
+            try:
+                if k not in self._subcache:
+                    self._subcache[k] = self._pop_bauen(ziel, p.ebene + 1)
+            except tk.TclError:
+                return False
+            if not self._sub_vorbauen(self._subcache[k], tiefe + 1):
+                return False
+        return True
 
     def _faerben(self):
         for i, (w, _m) in enumerate(self._eintraege):
@@ -115,7 +155,7 @@ class MenuLeiste(tk.Frame):
         if i not in self._cache:
             self._cache[i] = self._pop_bauen(menu, 0)
         p = self._cache[i]
-        p.aktiv = None
+        self._markierung_loeschen(p)
         self._auffrischen(p)
         self._anzeigen(p, w.winfo_rootx(), w.winfo_rooty() + w.winfo_height())
         self._stapel = [p]
@@ -126,74 +166,48 @@ class MenuLeiste(tk.Frame):
         """Shows window p at (x, y); stays on the screen. links_von = x where the window
         goes to the left of its parent if there is no room on the right."""
         br, ho = p.pop.winfo_reqwidth(), p.pop.winfo_reqheight()
-        sb, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        if links_von is not None and x + br > sb:
-            x = links_von - br
-        x = max(0, min(x, sb - br))
-        y = max(0, min(y, sh - ho))
+        x, y = menue_position(x, y, br, ho, self._monitor_rechteck(x, y), links_von)
         p.pop.geometry("+%d+%d" % (x, y))
+        p.pop.update_idletasks()          # lay out first, so that no empty window flashes up
         p.pop.deiconify()
         p.pop.lift()
 
-    def _pop_bauen(self, menu, ebene):
-        pop = tk.Toplevel(self)
-        pop.withdraw()
-        pop.overrideredirect(True)
+    def _monitor_rechteck(self, x, y):
+        """Work area (left, top, right, bottom) of the monitor that contains the point (x, y).
+        Windows: the real monitor (so the menu stays on the monitor of the window when
+        there are several); elsewhere the whole virtual screen."""
+        if sys.platform.startswith("win"):
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                class _MI(ctypes.Structure):
+                    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                                ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+                u32 = ctypes.windll.user32
+                u32.MonitorFromPoint.restype = wintypes.HANDLE
+                u32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+                u32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MI)]
+                hm = u32.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2)   # NEAREST
+                mi = _MI()
+                mi.cbSize = ctypes.sizeof(_MI)
+                if hm and u32.GetMonitorInfoW(hm, ctypes.byref(mi)):
+                    r = mi.rcWork
+                    return (r.left, r.top, r.right, r.bottom)
+            except Exception:
+                pass
         try:
-            pop.attributes("-topmost", True)
+            vx, vy = self.winfo_vrootx(), self.winfo_vrooty()
+            vw, vh = self.winfo_vrootwidth(), self.winfo_vrootheight()
+            if vw > 0 and vh > 0:
+                return (vx, vy, vx + vw, vy + vh)
         except tk.TclError:
             pass
-        rahmen = tk.Frame(pop, bg=self._fg, bd=0)
-        rahmen.pack(fill=tk.BOTH, expand=True)
-        innen = tk.Frame(rahmen, bg=self._bg, bd=0)
-        innen.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
-        p = _Pop(pop, ebene)
-        try:
-            ende = menu.index("end")
-        except tk.TclError:
-            ende = None
-        if ende is not None:
-            for idx in range(ende + 1):
-                self._zeile(innen, menu, idx, p)
-        pop.update_idletasks()
-        return p
+        return (0, 0, self.winfo_screenwidth(), self.winfo_screenheight())
 
-    def _auffrischen(self, p):
-        """Takes over state and check marks of the menu entries."""
-        for nr, z in enumerate(p.zeilen):
-            zeile, idx, _alt, (l1, l2, l3), menu = z
-            typ = menu.type(idx)
-            try:
-                state = menu.entrycget(idx, "state")
-            except tk.TclError:
-                state = "normal"
-            marke = ""
-            if typ in ("checkbutton", "radiobutton"):
-                try:
-                    var = menu.entrycget(idx, "variable")
-                    wert = menu.tk.globalgetvar(str(var))
-                    soll = menu.entrycget(idx, "onvalue" if typ == "checkbutton"
-                                          else "value")
-                    if str(wert) == str(soll):
-                        marke = "\u2713"
-                except tk.TclError:
-                    pass
-            fg = self._fg if state != "disabled" else self._sperr
-            for wdg in (zeile, l1, l2, l3):
-                wdg.config(bg=self._bg)
-            l1.config(text=marke, fg=fg)
-            l2.config(fg=fg)
-            l3.config(fg=fg)
-            p.zeilen[nr] = (zeile, idx, state, (l1, l2, l3), menu)
-
-    def _zeile(self, innen, menu, idx, p):
+    def _lesen(self, menu, idx):
+        """(type, text, accelerator, state, check mark) of a menu entry."""
         typ = menu.type(idx)
-        if typ == "tearoff":
-            return
-        if typ == "separator":
-            tk.Frame(innen, bg=self._fg, height=1).pack(
-                fill=tk.X, padx=2, pady=3)
-            return
         try:
             text = menu.entrycget(idx, "label")
         except tk.TclError:
@@ -217,32 +231,113 @@ class MenuLeiste(tk.Frame):
                     marke = "\u2713"
             except tk.TclError:
                 pass
-        zeile = tk.Frame(innen, bg=self._bg, bd=0)
-        zeile.pack(fill=tk.X)
-        fg = self._fg if state != "disabled" else self._sperr
-        l1 = tk.Label(zeile, text=marke, bg=self._bg, fg=fg, font=self._font,
-                      width=2, anchor="w")
-        l2 = tk.Label(zeile, text=text, bg=self._bg, fg=fg, font=self._font,
-                      anchor="w", padx=2, pady=3)
-        l3 = tk.Label(zeile, text=accel + ("  \u25b8" if typ == "cascade" else ""),
-                      bg=self._bg, fg=fg, font=self._font, anchor="e", padx=10)
-        l1.pack(side=tk.LEFT)
-        l3.pack(side=tk.RIGHT)
-        l2.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        nr = len(p.zeilen)
-        p.zeilen.append((zeile, idx, state, (l1, l2, l3), menu))
-        for wdg in (zeile, l1, l2, l3):
-            wdg.bind("<Enter>", lambda e, p=p, nr=nr: self._markieren(p, nr))
-            wdg.bind("<ButtonRelease-1>", lambda e, p=p, nr=nr: self._ausloesen(p, nr))
+        if typ == "cascade":
+            accel = accel + "  \u25b8"
+        return typ, text, accel, state, marke
+
+    def _pop_bauen(self, menu, ebene):
+        """One window with ONE canvas (instead of ~4 widgets per row): on X11/XWayland every
+        widget is a window of its own, which made opening slow."""
+        pop = tk.Toplevel(self)
+        pop.withdraw()
+        pop.overrideredirect(True)
+        try:
+            pop.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        rahmen = tk.Frame(pop, bg=self._fg, bd=0)
+        rahmen.pack(fill=tk.BOTH, expand=True)
+        p = _Pop(pop, ebene)
+        try:
+            ende = menu.index("end")
+        except tk.TclError:
+            ende = None
+        eintraege = []
+        if ende is not None:
+            for idx in range(ende + 1):
+                typ, text, accel, state, marke = self._lesen(menu, idx)
+                if typ != "tearoff":
+                    eintraege.append((typ, idx, text, accel, state, marke))
+        f = self._font
+        zh = f.metrics("linespace") + 6                  # row height (3 px above/below)
+        markb = 2 * f.measure("0")
+        textb = max([f.measure(e[2]) for e in eintraege if e[0] != "separator"] or [0])
+        accb = max([f.measure(e[3]) for e in eintraege if e[0] != "separator"] or [0])
+        br = markb + 2 + textb + 24 + accb + 10
+        ho = sum(7 if e[0] == "separator" else zh for e in eintraege)
+        cv = tk.Canvas(rahmen, width=br, height=max(ho, 1), bg=self._bg, bd=0,
+                       highlightthickness=0, relief="flat", takefocus=0)
+        cv.pack(padx=1, pady=1)
+        p.cv = cv
+        y = 0
+        for typ, idx, text, accel, state, marke in eintraege:
+            if typ == "separator":
+                cv.create_line(2, y + 3, br - 2, y + 3, fill=self._fg)
+                y += 7
+                continue
+            fg = self._fg if state != "disabled" else self._sperr
+            yz = y + zh // 2
+            r = cv.create_rectangle(0, y, br, y + zh, fill=self._bg, outline="")
+            t1 = cv.create_text(0, yz, text=marke, anchor="w", fill=fg, font=f)
+            t2 = cv.create_text(markb + 2, yz, text=text, anchor="w", fill=fg, font=f)
+            t3 = cv.create_text(br - 10, yz, text=accel, anchor="e", fill=fg, font=f)
+            p.zeilen.append((y, idx, state, (r, t1, t2, t3), menu))
+            p.ys.append((y, y + zh))
+            p.anz.append([self._bg, fg, marke])
+            y += zh
+        cv.bind("<Motion>", lambda e, p=p: self._maus(p, e.y))
+        cv.bind("<Enter>", lambda e, p=p: self._maus(p, e.y))
+        cv.bind("<ButtonRelease-1>", lambda e, p=p: self._ausloesen(p, self._zeile_bei(p, e.y)))
+        pop.update_idletasks()
+        return p
+
+    @staticmethod
+    def _zeile_bei(p, y):
+        for nr, (y0, y1) in enumerate(p.ys):
+            if y0 <= y < y1:
+                return nr
+        return None
+
+    def _maus(self, p, y):
+        nr = self._zeile_bei(p, y)
+        if nr is not None and nr != p.aktiv:
+            self._markieren(p, nr)
+
+    def _auffrischen(self, p):
+        """Takes over state and check marks of the menu entries."""
+        for nr, z in enumerate(p.zeilen):
+            y0, idx, _alt, ids, menu = z
+            _t, _text, _acc, state, marke = self._lesen(menu, idx)
+            fg = self._fg if state != "disabled" else self._sperr
+            self._zeile_faerben(p, nr, self._bg, fg, marke)
+            p.zeilen[nr] = (y0, idx, state, ids, menu)
+
+    def _zeile_faerben(self, p, nr, bg, fg, marke=None):
+        """Sets colours (and check mark) of a row; Tk is only touched when something changed."""
+        r, t1, t2, t3 = p.zeilen[nr][3]
+        alt = p.anz[nr]
+        if alt[0] != bg:
+            p.cv.itemconfigure(r, fill=bg)
+        if alt[1] != fg:
+            for t in (t1, t2, t3):
+                p.cv.itemconfigure(t, fill=fg)
+        if marke is not None and alt[2] != marke:
+            p.cv.itemconfigure(t1, text=marke)
+        p.anz[nr] = [bg, fg, marke if marke is not None else alt[2]]
+
+    def _markierung_loeschen(self, p):
+        """Removes the highlight (when opening again)."""
+        if p.aktiv is not None and p.aktiv < len(p.zeilen):
+            z = p.zeilen[p.aktiv]
+            fg = self._fg if z[2] != "disabled" else self._sperr
+            self._zeile_faerben(p, p.aktiv, self._bg, fg)
+        p.aktiv = None
 
     def _markieren(self, p, nr, mit_untermenue=True):
         if p.aktiv is not None and p.aktiv < len(p.zeilen):
             z = p.zeilen[p.aktiv]
-            for w in (z[0],) + z[3]:
-                w.config(bg=self._bg)
             fg = self._fg if z[2] != "disabled" else self._sperr
-            for w in z[3]:
-                w.config(fg=fg)
+            self._zeile_faerben(p, p.aktiv, self._bg, fg)
         p.aktiv = nr
         if nr is None:
             return
@@ -250,10 +345,7 @@ class MenuLeiste(tk.Frame):
         if z[2] == "disabled":
             self._stapel_schliessen(p.ebene + 1)
             return
-        for w in (z[0],) + z[3]:
-            w.config(bg=self._abg)
-        for w in z[3]:
-            w.config(fg=self._afg)
+        self._zeile_faerben(p, nr, self._abg, self._afg)
         if mit_untermenue and self._ist_cascade(z):
             self._sub_oeffnen(p, nr)
         else:
@@ -268,7 +360,7 @@ class MenuLeiste(tk.Frame):
 
     def _sub_oeffnen(self, p, nr):
         """Opens the sub-menu of row nr of window p (to the right of the row)."""
-        zeile, idx, _st, _w, menu = p.zeilen[nr]
+        y0, idx, _st, _w, menu = p.zeilen[nr]
         try:
             ziel = self.nametowidget(menu.entrycget(idx, "menu"))
         except (tk.TclError, KeyError):
@@ -282,10 +374,10 @@ class MenuLeiste(tk.Frame):
         if sub is None:
             sub = self._subcache[schluessel] = self._pop_bauen(ziel, p.ebene + 1)
         sub.ebene = p.ebene + 1
-        sub.aktiv = None
+        self._markierung_loeschen(sub)
         self._auffrischen(sub)
         px = p.pop.winfo_rootx()
-        self._anzeigen(sub, px + p.pop.winfo_width() - 2, zeile.winfo_rooty() - 2,
+        self._anzeigen(sub, px + p.pop.winfo_width() - 2, p.cv.winfo_rooty() + y0 - 2,
                        links_von=px + 2)
         del self._stapel[p.ebene + 1:]
         self._stapel.append(sub)

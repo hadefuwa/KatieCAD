@@ -13,13 +13,14 @@ NEW (electrical base): AttributDefinition + BlockReferenz.attribute
      (function texts such as name, device type, power ...).
 """
 
-import math, sys, zlib
+import math, os, sys, time, zlib
 from copy import deepcopy
 
 from katiecad.common.i18n import tr, SPRACHE
 from katiecad.model.geom2d import ellipse_punkte, spline_punkte
 from katiecad.model import schriften as SCHRIFTEN
-from katiecad.model.geom3d import (prisma_netz_gerundet, profil_abrunden, v_rotieren, punkt_rotieren, prisma_netz, pyramide_netz, kugel_netz, kreis_profil,
+from katiecad.model import normschrift as NORMSCHRIFT
+from katiecad.model.geom3d import (bogen_3punkt_profil, prisma_netz_gerundet, profil_abrunden, v_rotieren, punkt_rotieren, prisma_netz, pyramide_netz, kugel_netz, kreis_profil,
                                    rechteck_profil, netz_abbilden, Netz, ebene_punkt, ebene_basis, BODEN_EBENE, v_cross)
 
 
@@ -119,6 +120,21 @@ BG_PRESETS = {
     "Beige (Sepia)":        "#f4ecd8",
 }
 
+# grid colours (base colour; the line / dot colours are mixed with the background)
+RASTER_PRESETS = {
+    "Violett": "#7a5ab8", "Grau": "#808080", "Blau": "#3d7fd1", "Grün": "#3da35d",
+    "Rot": "#d14d4d", "Orange": "#d1a13d", "Weiß": "#ffffff", "Schwarz": "#000000",
+}
+
+
+def farbe_mischen(a, b, t):
+    """Colour between a (t=0) and b (t=1), '#rrggbb'."""
+    def z(h):
+        return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+    ca, cb = z(a), z(b)
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(ca, cb))
+
+
 SCHRIFTARTEN = list(SCHRIFTEN.STANDARD_SCHRIFTEN)     # default fonts + user-chosen ones
 
 
@@ -135,10 +151,31 @@ MIN_VP_GROESSE = 10.0
 PASTE_OFFSET_MM = 10.0
 
 TEXT_BREITE = 0.72
+def _linux_ui_schrift():
+    """UI font on Linux: a lighter, narrower sans font when installed (DejaVu Sans looks heavy
+    and wide next to Segoe UI); DejaVu Sans otherwise. KATIECAD_SCHRIFT=<family> overrides."""
+    import os
+    wunsch = os.environ.get("KATIECAD_SCHRIFT", "").strip()
+    if wunsch:
+        return wunsch
+    for familie, dateien in (("Noto Sans", ("NotoSans-Regular", "NotoSans[wdth,wght]")),
+                             ("Open Sans", ("OpenSans-Regular", "OpenSans[wdth,wght]")),
+                             ("Liberation Sans", ("LiberationSans-Regular",))):
+        for wurzel in ("/usr/share/fonts", "/usr/local/share/fonts",
+                       os.path.expanduser("~/.local/share/fonts"), os.path.expanduser("~/.fonts")):
+            try:
+                for ordner, _d, namen in os.walk(wurzel):
+                    if any(n.startswith(d) for n in namen for d in dateien):
+                        return familie
+            except Exception:
+                pass
+    return "DejaVu Sans"
+
+
 # UI font per platform (Segoe UI exists only on Windows)
 UI_SCHRIFT = ("Segoe UI" if sys.platform.startswith("win")
               else "Helvetica Neue" if sys.platform == "darwin"
-              else "DejaVu Sans")
+              else _linux_ui_schrift())
 TEXT_ZEILE = 1.65
 CAD_VERSALHOEHE = 0.72
 LW_PX_FAKTOR = 6.5
@@ -645,6 +682,8 @@ BEFEHLE = {
     "VERSATZ": "versatz", "OFFSET": "versatz", "O": "versatz",
     "LAENGE": "laenge", "LÄNGE": "laenge", "LENGTHEN": "laenge", "LEN": "laenge",
     "MANIP": "manip", "MANIPULATOR": "manip", "MP": "manip",
+    "CURSORSIZE": "cursorsize", "CURSORGROESSE": "cursorsize", "CURSORGRÖSSE": "cursorsize",
+    "FADENKREUZ": "cursorsize",
     "3D": "3d:oeffnen", "3DANSICHT": "3d:oeffnen", "3DVIEW": "3d:oeffnen",
     "QUADER": "3d:neu:quader", "BOX": "3d:neu:quader",
     "SCHRANK": "3d:neu:schrank", "CABINET": "3d:neu:schrank",
@@ -681,9 +720,15 @@ BEFEHLE = {
     "SPLINE": "tool:spline", "SPL": "tool:spline",
     "WAND": "tool:wand", "WALL": "tool:wand", "TUER": "tool:tuer", "TÜR": "tool:tuer",
     "DOOR": "tool:tuer", "FENSTER": "tool:fenster", "WINDOW": "tool:fenster",
+    "DURCHBRUCH": "tool:durchbruch", "OPENING": "tool:durchbruch",
     "WANDVERBINDEN": "wand:verbinden", "WALLJOIN": "wand:verbinden", "VERBINDEN": "wand:verbinden",
     "WANDSCHRAFFUR": "wand:schraffur", "WALLHATCH": "wand:schraffur",
     "RAUM": "tool:raum", "ROOM": "tool:raum",
+    "TREPPE": "tool:treppe", "STAIR": "tool:treppe", "STAIRS": "tool:treppe",
+    "DACH": "tool:dach", "ROOF": "tool:dach", "TECHO": "tool:dach", "TOIT": "tool:dach",
+    "DECKE": "tool:decke", "BODEN": "tool:decke", "CEILING": "tool:decke", "FLOOR": "tool:decke",
+    "KANAL": "tool:kanal", "KABELKANAL": "tool:kanal", "DUCT": "tool:kanal",
+    "KANALVERBINDEN": "tool:kanalverb", "DUCTJOIN": "tool:kanalverb",
     "RECHTECK": "tool:rechteck", "REC": "tool:rechteck", "RECTANG": "tool:rechteck",
     "TEXT": "tool:text", "T": "tool:text",
     "BEMASSUNG": "tool:bemassung", "BEM": "tool:bemassung", "DIM": "tool:bemassung",
@@ -706,6 +751,9 @@ BEFEHLE = {
     # --- NEW: explode block (EXPLODE) ---
     "EXPLODE": "block:explode", "X": "block:explode",
     "AUFLOESEN": "block:explode", "BLOCKAUFLOESEN": "block:explode",
+    # --- external references ---
+    "XREF": "xref:verwalten", "XR": "xref:verwalten", "REFERENZ": "xref:verwalten",
+    "REFERENZEN": "xref:verwalten", "XREFHINZU": "xref:hinzufuegen", "XATTACH": "xref:hinzufuegen",
 }
 
 
@@ -746,6 +794,8 @@ def schrift_setzen(name, fett):
 
 
 def pdf_textbreite(s, schriftgroesse, fett=False, familie=None):
+    if familie and NORMSCHRIFT.ist_normschrift(familie):       # built-in stroke font
+        return NORMSCHRIFT.breite(s, schriftgroesse * CAD_VERSALHOEHE)
     if familie:                                  # additional installed font: real metrics
         fn = SCHRIFTEN.breite(familie, fett)
         if fn is not None:
@@ -838,6 +888,13 @@ class PdfSeite:
                 w = pdf_textbreite(z, fs, fett, familie)
                 ox -= ex[0] * w / 2 + ey[0] * hoehe / 2
                 oy -= ex[1] * w / 2 + ey[1] * hoehe / 2
+            if familie and NORMSCHRIFT.ist_normschrift(familie):
+                # built-in stroke font: draw the strokes as lines (no font file needed)
+                sb = NORMSCHRIFT.strichbreite(hoehe, fett)
+                for zug in NORMSCHRIFT.zuege_welt(z, ox, oy, hoehe, winkel,
+                                                  NORMSCHRIFT.ist_kursiv(familie)):
+                    self.linie(zug, sb, farbe)
+                continue
             ttf = SCHRIFTEN.pdf_ttf(familie, fett) if familie else None
             if ttf is not None:                  # embedded extra font: glyph numbers (Identity-H)
                 if not hasattr(self, "zusatz"):
@@ -883,7 +940,11 @@ def _pdf_bild_objekte(daten, format, pw, ph):
                  b"/Length %d >>\nstream\n" % (pw, ph, len(roh))) + roh + b"\nendstream"]
     import io
     from PIL import Image
-    im = Image.open(io.BytesIO(roh)).convert("RGBA")
+    Image.MAX_IMAGE_PIXELS = 64_000_000          # memory bomb in a manipulated drawing
+    im = Image.open(io.BytesIO(roh))
+    if im.size[0] * im.size[1] > 64_000_000:
+        raise ValueError("image too large")
+    im = im.convert("RGBA")
     rgb = zlib.compress(im.convert("RGB").tobytes())
     alpha = zlib.compress(im.getchannel("A").tobytes())
     return [(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d "
@@ -1361,6 +1422,8 @@ class Spline(Polylinie):
 
 WAND_LAYER = "Wände"
 WAND_LAYER_FARBE = ("#c29bff", 0.5)          # colour, line weight of the automatic wall layer
+KANAL_LAYER = "CD"                           # cable ducts (own layer, red)
+KANAL_LAYER_FARBE = ("#ff3030", 0.35)
 WAND_AUSRICHTUNGEN = ("mitte", "links", "rechts")
 WAND_SCHRAFFUREN = ("", "schraeg", "kreuz", "voll")   # none / diagonal / cross-hatch / solid fill
 TUER_MODELLE = ("einfach", "doppel", "doppel_ungleich", "rolltor")   # single / double / double uneven / roller shutter
@@ -1370,9 +1433,34 @@ TUER_MODELL_VORGABE = {                       # width, height per door model (mm
     "doppel_ungleich": (1500.0, 2010.0),
     "rolltor": (3000.0, 2500.0),
 }
+ETAGE_MAX = 15                                 # highest storey number
+
+
+def _etage_klemmen(n):
+    """Storey number from a file / dialog: whole number 0 .. ETAGE_MAX (garbage -> 0)."""
+    try:
+        return max(0, min(ETAGE_MAX, int(n)))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _endlich(x, vorgabe, minimum=-1e9, maximum=1e9):
+    """Finite number within [minimum, maximum] (NaN / inf / garbage -> `vorgabe`)."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError, OverflowError):
+        return float(vorgabe)
+    if v != v or v in (float("inf"), float("-inf")):
+        return float(vorgabe)
+    return max(minimum, min(maximum, v))
+
+
+WAND_HOEHE_STANDARD = 2500.0                   # wall height (mm) of new walls / old files
+
 OEFFNUNG_VORGABE = {                          # plan symbols: door / window
     "tuer": {"breite": 1010.0, "hoehe": 2010.0, "bruestung": 0.0},
     "fenster": {"breite": 1250.0, "hoehe": 1250.0, "bruestung": 900.0},
+    "durchbruch": {"breite": 600.0, "hoehe": 600.0, "bruestung": 300.0},
 }
 
 
@@ -1480,8 +1568,11 @@ class Wand(Polylinie):
     which is computed by wand_verknuepfen()."""
 
     def __init__(self, punkte, geschlossen=False, dicke=240.0, ausrichtung="mitte",
-                 schraffur="", schraffur_abstand=180.0, **kw):
+                 schraffur="", schraffur_abstand=180.0, hoehe=WAND_HOEHE_STANDARD, etage=0, **kw):
         kw.pop("oeffnungen", None)
+        kw.pop("_zbasis", None)
+        kw.pop("_oeff3", None)
+        kw.pop("_netz3d", None)
         kw.pop("_luecken", None)
         kw.pop("_fenster", None)
         kw.pop("_abzug", None)
@@ -1492,6 +1583,10 @@ class Wand(Polylinie):
         self.ausrichtung = ausrichtung if ausrichtung in WAND_AUSRICHTUNGEN else "mitte"
         self.schraffur = schraffur if schraffur in WAND_SCHRAFFUREN else ""
         self.schraffur_abstand = max(5.0, float(schraffur_abstand))
+        self.hoehe = max(1.0, float(hoehe))        # wall height (mm): the wall is a solid in 3D
+        self.etage = _etage_klemmen(etage)            # storey (0 = ground floor, 1 = above ceiling 0, ...)
+        self._zbasis = 0.0                         # runtime only: floor level of the storey (mm)
+        self._oeff3 = []              # runtime only: [(segment, t0, t1, z0, z1)] openings in 3D
         self._luecken = []            # runtime only: [(segment, t0, t1)] door gaps
         self._fenster = []            # runtime only: window openings (hatch stays free there)
         self._abzug = []              # runtime only: bodies of other walls (faces inside them vanish)
@@ -1503,9 +1598,60 @@ class Wand(Polylinie):
         d.pop("_fenster", None)
         d.pop("_abzug", None)
         d.pop("_abzug_schr", None)
+        d.pop("_oeff3", None)
+        d.pop("_netz3d", None)
+        d.pop("_zbasis", None)
         return d
 
     # ---- geometry -------------------------------------------------------
+    def stuecke3d(self):
+        """The wall as boxes for the 3D view: [(quad, z_from, z_to)]. Every wall piece between
+        the openings goes up to `hoehe`; over a door / under and over a window short pieces
+        remain (openings from wand_verknuepfen: self._oeff3)."""
+        segs = self._segmente()
+        if not segs:
+            return []
+        H = self.hoehe
+        L, R = self._versatz_ecken()
+        pts = self.punkte
+        ol, orr = _wand_versatz(self.ausrichtung, self.dicke)
+
+        def rand(k, t, links):
+            i, j = segs[k]
+            if t <= 0.0:
+                return (L if links else R)[i]
+            if t >= 1.0:
+                return (L if links else R)[j]
+            ax, ay = pts[i]
+            bx, by = pts[j]
+            d = math.hypot(bx - ax, by - ay) or 1.0
+            nx, ny = -(by - ay) / d, (bx - ax) / d
+            o = ol if links else -orr
+            return (ax + (bx - ax) * t + nx * o, ay + (by - ay) * t + ny * o)
+
+        je_seg = [[] for _ in segs]
+        for k, t0, t1, z0, z1 in getattr(self, "_oeff3", []):
+            z0, z1 = max(0.0, z0), min(H, z1)
+            if 0 <= k < len(segs) and t1 > t0 and z1 > z0:
+                je_seg[k].append((t0, t1, z0, z1))
+        out = []
+        for k in range(len(segs)):
+            tt = sorted({0.0, 1.0} | {min(1.0, max(0.0, t)) for o in je_seg[k] for t in o[:2]})
+            for a, b in zip(tt, tt[1:]):
+                if b - a < 1e-9:
+                    continue
+                mitte = (a + b) / 2.0
+                offen = sorted((z0, z1) for t0, t1, z0, z1 in je_seg[k] if t0 <= mitte <= t1)
+                quad = [rand(k, a, True), rand(k, b, True), rand(k, b, False), rand(k, a, False)]
+                z = 0.0
+                for z0, z1 in offen:                 # solid parts between the openings (in z)
+                    if z0 > z + 1e-6:
+                        out.append((quad, z, z0))
+                    z = max(z, z1)
+                if z < H - 1e-6:
+                    out.append((quad, z, H))
+        return out
+
     def _segmente(self):
         """Centre line segments [(i, j)] (vertex indices)."""
         n = len(self.punkte)
@@ -1614,6 +1760,8 @@ class Wand(Polylinie):
                 proj = [x * nx + y * ny for x, y in quad]
                 k0 = math.ceil(min(proj) / d - 1e-9)
                 k1 = math.floor(max(proj) / d + 1e-9)
+                if k1 - k0 > 20000:   # absurdly dense / huge: skip (DoS protection)
+                    continue
                 for k in range(int(k0), int(k1) + 1):
                     c = k * d
                     treffer = []
@@ -1734,11 +1882,12 @@ class Oeffnung(Element):
 
     def __init__(self, art="tuer", x=0.0, y=0.0, winkel=0.0, breite=None, hoehe=None,
                  bruestung=None, dicke=240.0, spiegeln=False, umkehren=False,
-                 ausrichtung="mitte", modell="einfach", anteil=0.67, **kw):
-        for k in ("_geo", "geo"):
+                 ausrichtung="mitte", modell="einfach", anteil=0.67, etage=0, **kw):
+        for k in ("_geo", "geo", "_netz3d", "_zbasis"):
             kw.pop(k, None)
         super().__init__("oeffnung", **kw)
-        self.art = "fenster" if art == "fenster" else "tuer"
+        # "durchbruch" = wall opening (gap in the wall, only the reveals, no glazing / leaf)
+        self.art = art if art in ("fenster", "durchbruch") else "tuer"
         v = OEFFNUNG_VORGABE[self.art]
         self.x, self.y = float(x), float(y)
         self.winkel = float(winkel)
@@ -1754,10 +1903,14 @@ class Oeffnung(Element):
         self.modell = modell if (modell in TUER_MODELLE and self.art == "tuer") else "einfach"
         self.anteil = min(0.9, max(0.5, float(anteil)))
         self._geo = None              # runtime only: position/direction taken from the wall
+        self.etage = _etage_klemmen(etage)
+        self._zbasis = 0.0
 
     def to_dict(self):
         d = super().to_dict()
         d.pop("_geo", None)
+        d.pop("_zbasis", None)
+        d.pop("_netz3d", None)
         return d
 
     def _lage(self):
@@ -1778,6 +1931,8 @@ class Oeffnung(Element):
             return (cx + ux * s + nx * q, cy + uy * s + ny * q)
 
         out = [([pt(-h, -orr), pt(-h, ol)], False), ([pt(h, -orr), pt(h, ol)], False)]
+        if self.art == "durchbruch":                             # reveals only
+            return out
         if self.art == "fenster":                                # glazing: two thin lines
             for f in (0.35, 0.65):
                 q = -orr + (orr + ol) * f
@@ -1862,19 +2017,315 @@ class Oeffnung(Element):
             self.breite = max(100.0, 2.0 * s)
 
 
+# ============================================================
+# Cable ducts (2D drawing and 3D bodies share the same geometry)
+# ============================================================
+KANAL_ARTEN = ("gerade", "verbinder", "winkel", "t")
+
+
+def _kn_einheit(dx, dy):
+    d = math.hypot(dx, dy)
+    return (dx / d, dy / d) if d > 1e-12 else (1.0, 0.0)
+
+
+def kanal_rechteck(p1, p2, breite):
+    """Outline of a straight duct from p1 to p2: [left p1, left p2, right p2, right p1]."""
+    ux, uy = _kn_einheit(p2[0] - p1[0], p2[1] - p1[1])
+    nx, ny = -uy * breite / 2.0, ux * breite / 2.0
+    return [(p1[0] + nx, p1[1] + ny), (p2[0] + nx, p2[1] + ny),
+            (p2[0] - nx, p2[1] - ny), (p1[0] - nx, p1[1] - ny)]
+
+
+def polygon_schraffur(poly, winkel_liste, d):
+    """Hatch lines [[p, q], ...] at the given angles (degrees) and spacing d, clipped to a simple
+    polygon (even-odd rule; the lines lie on multiples of d like the wall hatch)."""
+    out = []
+    n = len(poly)
+    for w in winkel_liste:
+        a = math.radians(w)
+        dx, dy = math.cos(a), math.sin(a)
+        nx, ny = -dy, dx
+        proj = [x * nx + y * ny for x, y in poly]
+        if (max(proj) - min(proj)) / d > 20000:         # absurdly dense hatching (e.g. manipulated file)
+            continue
+        for k in range(int(math.ceil(min(proj) / d - 1e-9)), int(math.floor(max(proj) / d + 1e-9)) + 1):
+            c = k * d
+            t = []
+            for i in range(n):
+                p, q = poly[i], poly[(i + 1) % n]
+                fa = p[0] * nx + p[1] * ny - c
+                fb = q[0] * nx + q[1] * ny - c
+                if (fa >= 0.0) != (fb >= 0.0):          # half-open: lines through corners still count
+                    u = fa / (fa - fb)
+                    t.append(((p[0] + (q[0] - p[0]) * u) * dx + (p[1] + (q[1] - p[1]) * u) * dy,
+                              (p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u)))
+            t.sort(key=lambda e: e[0])
+            for i in range(0, len(t) - 1, 2):
+                if math.hypot(t[i + 1][1][0] - t[i][1][0], t[i + 1][1][1] - t[i][1][1]) > 1e-6:
+                    out.append([t[i][1], t[i + 1][1]])
+    return out
+
+
+def kanal_versatz(punkte, ausrichtung, breite, geschlossen=False):
+    """Centre line of a duct drawn along the clicked line: "mitte" = the line is the centre,
+    "links"/"rechts" = the line is the left/right edge of the duct (like walls). Corners are
+    mitred, so the result stays a chain."""
+    d = {"mitte": 0.0, "links": -breite / 2.0, "rechts": breite / 2.0}.get(ausrichtung, 0.0)
+    pts = [(float(x), float(y)) for x, y in punkte]
+    if abs(d) < 1e-12 or len(pts) < 2:
+        return pts
+    n = len(pts)
+    out = []
+    for i, p in enumerate(pts):
+        vor = pts[i - 1] if (i > 0 or geschlossen) else None
+        nach = pts[(i + 1) % n] if (i < n - 1 or geschlossen) else None
+        ns = []
+        if vor is not None and math.hypot(p[0] - vor[0], p[1] - vor[1]) > 1e-9:
+            ux, uy = _kn_einheit(p[0] - vor[0], p[1] - vor[1]); ns.append((-uy, ux))
+        if nach is not None and math.hypot(nach[0] - p[0], nach[1] - p[1]) > 1e-9:
+            ux, uy = _kn_einheit(nach[0] - p[0], nach[1] - p[1]); ns.append((-uy, ux))
+        if not ns:
+            out.append(p)
+        elif len(ns) == 1:
+            out.append((p[0] + ns[0][0] * d, p[1] + ns[0][1] * d))
+        else:
+            (n1x, n1y), (n2x, n2y) = ns
+            k = 1.0 + n1x * n2x + n1y * n2y
+            k = max(k, 0.2)                      # extreme reversal: limit the mitre
+            out.append((p[0] + (n1x + n2x) / k * d, p[1] + (n1y + n2y) / k * d))
+    return out
+
+
+def kanal_kette(punkte, breite, geschlossen=False):
+    """Segments [(a, b), ...] of a duct chain through the clicked points. At every corner both
+    pieces are lengthened by (width/2)*tan(turn/2), so their outer edges meet in the outer corner
+    (butt joint: the corner stays square, nothing overhangs)."""
+    pts = [(float(x), float(y)) for x, y in punkte]
+    n = len(pts)
+    seg = [[pts[i], pts[i + 1]] for i in range(n - 1) if math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]) > 1e-9]
+    if geschlossen and len(seg) > 2:
+        seg.append([seg[-1][1], seg[0][0]])
+    gelenke = [(i, i + 1) for i in range(len(seg) - 1)]
+    if geschlossen and len(seg) > 2:
+        gelenke[-1] = (len(seg) - 2, len(seg) - 1)
+        gelenke.append((len(seg) - 1, 0))
+    for i, j in gelenke:
+        a, b = seg[i], seg[j]
+        d1 = _kn_einheit(a[1][0] - a[0][0], a[1][1] - a[0][1])
+        d2 = _kn_einheit(b[1][0] - b[0][0], b[1][1] - b[0][1])
+        phi = math.atan2(d1[0] * d2[1] - d1[1] * d2[0], d1[0] * d2[0] + d1[1] * d2[1])
+        e = min(abs(math.tan(phi / 2.0)) * breite / 2.0, breite) if abs(phi) > 1e-6 else 0.0
+        c = a[1]
+        a[1] = (c[0] + d1[0] * e, c[1] + d1[1] * e)
+        b[0] = (c[0] - d2[0] * e, c[1] - d2[1] * e)
+    return [(tuple(a), tuple(b)) for a, b in seg]
+
+
+def _kn_schnitt(p, d, q, e):
+    """Intersection of the lines p + t*d and q + s*e, or None (parallel)."""
+    det = d[0] * e[1] - d[1] * e[0]
+    if abs(det) < 1e-9:
+        return None
+    t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / det
+    return (p[0] + t * d[0], p[1] + t * d[1])
+
+
+def kanal_formstueck(a, b):
+    """Fitting between two straight ducts a = (p1, p2, width) and b (same plane coordinates).
+    -> {"art": "verbinder" | "winkel" | "t", "punkte": polygon, "breite": width} or None.
+    End to end in line = coupler; end to end at an angle = elbow (parallelogram where both ducts
+    cross); end of one duct at the side of the other = tee (main duct section + stub)."""
+    (a1, a2, wa), (b1, b2, wb) = a, b
+    w = max(wa, wb)
+    thr = max(2.0 * w, 30.0)
+    dist = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1])
+    best = None
+    for ae, af in ((a1, a2), (a2, a1)):               # joint end, far end
+        for be, bf in ((b1, b2), (b2, b1)):
+            d = dist(ae, be)
+            if best is None or d < best[0]:
+                best = (d, ae, af, be, bf)
+    if best[0] <= thr:
+        d, ae, af, be, bf = best
+        ua = _kn_einheit(ae[0] - af[0], ae[1] - af[1])      # both point towards the joint
+        ub = _kn_einheit(be[0] - bf[0], be[1] - bf[1])
+        cosw = ua[0] * ub[0] + ua[1] * ub[1]
+        if cosw < -0.985:                                     # in line: coupler
+            mx, my = (ae[0] + be[0]) / 2.0, (ae[1] + be[1]) / 2.0
+            lang = d + 2.0 * min(25.0, 0.4 * w)
+            nx, ny = -ua[1] * w / 2.0, ua[0] * w / 2.0
+            ax, ay = ua[0] * lang / 2.0, ua[1] * lang / 2.0
+            return {"art": "verbinder", "breite": w, "punkte": [
+                (mx - ax + nx, my - ay + ny), (mx + ax + nx, my + ay + ny),
+                (mx + ax - nx, my + ay - ny), (mx - ax - nx, my - ay - ny)]}
+        if cosw > 0.985:
+            return None
+        na, nb = (-ua[1], ua[0]), (-ub[1], ub[0])
+        ecken = []
+        for sa, sb in ((1, 1), (-1, 1), (-1, -1), (1, -1)):
+            pa = (ae[0] + na[0] * sa * wa / 2.0, ae[1] + na[1] * sa * wa / 2.0)
+            pb = (be[0] + nb[0] * sb * wb / 2.0, be[1] + nb[1] * sb * wb / 2.0)
+            q = _kn_schnitt(pa, ua, pb, ub)
+            if q is None or dist(q, ae) > 3.0 * thr:
+                return None
+            ecken.append(q)
+        return {"art": "winkel", "breite": w, "punkte": ecken}
+    # tee: the end of one duct at the side of the other
+    treffer = None
+    for (s1, s2, ws), (m1, m2, wm) in (((a1, a2, wa), (b1, b2, wb)), ((b1, b2, wb), (a1, a2, wa))):
+        lx, ly = m2[0] - m1[0], m2[1] - m1[1]
+        l2 = lx * lx + ly * ly
+        if l2 < 1e-12:
+            continue
+        for se, sf in ((s1, s2), (s2, s1)):
+            t = ((se[0] - m1[0]) * lx + (se[1] - m1[1]) * ly) / l2
+            j = (m1[0] + t * lx, m1[1] + t * ly)
+            d = dist(se, j)
+            if 0.05 < t < 0.95 and d <= thr and (treffer is None or d < treffer[0]):
+                treffer = (d, se, sf, ws, m1, m2, wm, j)
+    if treffer is None:
+        return None
+    _d, se, sf, ws, m1, m2, wm, j = treffer
+    m = _kn_einheit(m2[0] - m1[0], m2[1] - m1[1])
+    sd = _kn_einheit(sf[0] - se[0], sf[1] - se[1])           # stub direction away from the main duct
+    nm = (-m[1], m[0])
+    if sd[0] * nm[0] + sd[1] * nm[1] < 0:
+        nm = (-nm[0], -nm[1])
+    cosf, sinf = sd[0] * m[0] + sd[1] * m[1], sd[0] * nm[0] + sd[1] * nm[1]
+    if sinf < 0.17:                                           # (almost) parallel: no tee
+        return None
+    xc, hw = (wm / 2.0) * cosf / sinf, ws / (2.0 * sinf)
+    h = abs(xc) + hw + min(25.0, 0.4 * wm)
+    ls = min(max(0.5 * ws, 20.0), 60.0)
+    lok = [(-h, -wm / 2.0), (h, -wm / 2.0), (h, wm / 2.0), (xc + hw, wm / 2.0),
+           (xc + hw + ls * cosf, wm / 2.0 + ls * sinf), (xc - hw + ls * cosf, wm / 2.0 + ls * sinf),
+           (xc - hw, wm / 2.0), (-h, wm / 2.0)]
+    pts = [(j[0] + m[0] * x + nm[0] * y, j[1] + m[1] * x + nm[1] * y) for x, y in lok]
+    return {"art": "t", "breite": max(wm, ws), "punkte": pts}
+
+
+def kanal_aus_koerper(k):
+    """Centre line data (p1, p2, width) in plane coordinates of a straight 3D duct body (prism
+    whose base is the rectangle from kanal_rechteck) or None."""
+    kd = getattr(k, "kanal", None)
+    if not kd or kd.get("art") != "gerade" or len(k.profil) != 4:
+        return None
+    c = k.profil
+    p1 = ((c[0][0] + c[3][0]) / 2.0, (c[0][1] + c[3][1]) / 2.0)
+    p2 = ((c[1][0] + c[2][0]) / 2.0, (c[1][1] + c[2][1]) / 2.0)
+    return p1, p2, math.hypot(c[0][0] - c[3][0], c[0][1] - c[3][1])
+
+
+def _punkt_in_polygon(x, y, poly):
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            inside = not inside
+    return inside
+
+
+class Kabelkanal(Polylinie):
+    """Cable duct piece in the plan: art "gerade" = straight piece with the centre line
+    `punkte` (2 points) and `breite`; the fittings "verbinder", "winkel", "t" are closed
+    polygons (`punkte` = outline) created by kanal_formstueck(). `hoehe` is the duct height used
+    when the piece is shown in 3D."""
+
+    def __init__(self, punkte, geschlossen=False, breite=60.0, hoehe=40.0, art="gerade",
+                 schraffur="", schraffur_abstand=20.0, **kw):
+        super().__init__(punkte, False, **kw)
+        self.typ = "kabelkanal"
+        self.schraffur = schraffur if schraffur in WAND_SCHRAFFUREN else ""
+        self.schraffur_abstand = max(1.0, float(schraffur_abstand))
+        self.art = art if art in KANAL_ARTEN else "gerade"
+        self.geschlossen = self.art != "gerade"
+        self.breite = max(1.0, float(breite))
+        self.hoehe = max(1.0, float(hoehe))
+
+    def kontur(self):
+        if self.art == "gerade":
+            return kanal_rechteck(self.punkte[0], self.punkte[1], self.breite) if len(self.punkte) >= 2 else []
+        return list(self.punkte)
+
+    def prims(self, schraffur=True):
+        """Outline (+ hatch lines "schraeg" / "kreuz" clipped to the body)."""
+        k = self.kontur()
+        if len(k) < 3:
+            return []
+        out = [(k, True)]
+        if schraffur and self.schraffur in ("schraeg", "kreuz"):
+            winkel = [45.0] if self.schraffur == "schraeg" else [45.0, 135.0]
+            out += [(pl, False) for pl in polygon_schraffur(k, winkel, self.schraffur_abstand)]
+        return out
+
+    def flaechen(self):
+        """Solid fill ("voll") or []."""
+        k = self.kontur()
+        return [k] if (self.schraffur == "voll" and len(k) >= 3) else []
+
+    def laenge(self):
+        if self.art != "gerade" or len(self.punkte) < 2:
+            return 0.0
+        return math.hypot(self.punkte[1][0] - self.punkte[0][0], self.punkte[1][1] - self.punkte[0][1])
+
+    def bbox(self):
+        k = self.kontur()
+        if not k:
+            return super().bbox()
+        xs = [p[0] for p in k]
+        ys = [p[1] for p in k]
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    def punkt_im_koerper(self, x, y, tol=0.0):
+        k = self.kontur()
+        if len(k) < 3:
+            return False
+        if _punkt_in_polygon(x, y, k):
+            return True
+        return any(abstand_punkt_segment(x, y, k[i][0], k[i][1], k[(i + 1) % len(k)][0],
+                                         k[(i + 1) % len(k)][1]) <= tol for i in range(len(k)))
+
+    def griffe(self):
+        if self.art == "gerade":
+            return super().griffe()
+        b = self.bbox()
+        return [("mid", (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)]
+
+    def griff_bewegen(self, griff_id, x, y):
+        if self.art == "gerade":
+            super().griff_bewegen(griff_id, x, y)
+        elif griff_id == "mid":
+            b = self.bbox()
+            self.verschieben(x - (b[0] + b[2]) / 2.0, y - (b[1] + b[3]) / 2.0)
+
+
+
 def wand_verknuepfen(elemente):
     """Looks up the wall of every door / window (runtime only, nothing is saved): the opening
     lines up with the wall (centre on the centre line, wall direction and thickness) and the
     wall gets a gap for doors. Call before drawing / exporting."""
     waende = [e for e in elemente if isinstance(e, Wand)]
     oeff = [e for e in elemente if isinstance(e, Oeffnung)]
+    for el in elemente:                                  # floor level of every storey (runtime)
+        if isinstance(el, (Wand, Oeffnung, Decke, Treppe)):
+            b = etage_basis(elemente, getattr(el, "etage", 0))
+            el._zbasis = 0.0 if b is None else b
+        elif isinstance(el, Dach):
+            b = etage_basis(elemente, getattr(el, "etage", 0))
+            el._zbasis = 0.0 if b is None else b
+    decken_aussparungen(elemente)
     for w in waende:
         w._luecken = []
         w._fenster = []
+        w._oeff3 = []
     for o in oeff:
         o._geo = None
         treffer = []
         for w in waende:
+            if getattr(w, "etage", 0) != getattr(o, "etage", 0):
+                continue                                 # a door belongs to the walls of its storey
             # tolerant: a point on the wall line / face counts as inside (rounding!)
             if not w.punkt_im_koerper(o.x, o.y, max(1.0, 0.5 * w.dicke)):
                 continue
@@ -1901,11 +2352,25 @@ def wand_verknuepfen(elemente):
                 o.ausrichtung = w.ausrichtung
                 o.winkel = math.degrees(math.atan2(uy, ux)) % 360.0
             # every wall that contains the opening gets the gap (also overlapping duplicates)
-            if o.art == "tuer":
+            w._oeff3.append((k, s0 / ln, s1 / ln, o.bruestung, o.bruestung + o.hoehe))
+            if o.art != "fenster":                   # door / breakthrough: the wall is open
                 w._luecken.append((k, s0 / ln, s1 / ln))
             else:
                 w._fenster.append((k, s0 / ln, s1 / ln))
     waende_bereinigen(waende)
+
+
+def etage_basis(elemente, n):
+    """Floor level (mm) of storey n: 0 for the ground floor, otherwise the top of the ceiling
+    over storey n-1. None while that ceiling does not exist."""
+    if n <= 0:
+        return 0.0
+    b = etage_basis(elemente, n - 1)
+    if b is None:
+        return None
+    hs = [b + d.hoehe + d.dicke for d in elemente
+          if isinstance(d, Decke) and d.art == "decke" and getattr(d, "etage", 0) == n - 1]
+    return max(hs) if hs else None
 
 
 def waende_bereinigen(waende):
@@ -1920,7 +2385,7 @@ def waende_bereinigen(waende):
     for i, w in enumerate(waende):
         w._abzug, w._abzug_schr = [], []
         for j, v in enumerate(waende):
-            if i == j or boxen[i] is None or boxen[j] is None:
+            if i == j or boxen[i] is None or boxen[j] is None or w.etage != v.etage:
                 continue
             a, b = boxen[i], boxen[j]
             if b[2] < a[0] or b[0] > a[2] or b[3] < a[1] or b[1] > a[3]:
@@ -2124,7 +2589,7 @@ def wand_in_linien(elemente):
     wand_verknuepfen(elemente)
     out = []
     for e in elemente:
-        if isinstance(e, (Wand, Oeffnung)):
+        if isinstance(e, (Wand, Oeffnung, Kabelkanal, Treppe)):
             for pl, c in e.prims():
                 out.append(Polylinie(pl, geschlossen=c, layer=e.layer, farbe=e.farbe,
                                      linientyp=e.linientyp, eig_farbe=e.eig_farbe,
@@ -2196,6 +2661,21 @@ class Text(Element):
             ecken.append((ux + sx * ex[0] + sy * ey[0],
                           uy + sx * ex[1] + sy * ey[1]))
         return ecken
+
+    def striche_welt(self):
+        """Strokes of the text in drawing coordinates if it uses the built-in ISO font,
+        else None (same position as the screen and PDF output)."""
+        fam = schrift_name(self.schriftart)
+        if not NORMSCHRIFT.ist_normschrift(fam):
+            return None
+        w, h = self.masse()
+        dx, dy = self._versatz_lokal(w, h)
+        a = math.radians(self.winkel)
+        ex, ey = (math.cos(a), math.sin(a)), (-math.sin(a), math.cos(a))
+        bx = self.x + dx * ex[0] + (dy + 0.3 * self.hoehe) * ey[0]
+        by = self.y + dx * ex[1] + (dy + 0.3 * self.hoehe) * ey[1]
+        return NORMSCHRIFT.zuege_welt(self.inhalt, bx, by, self.hoehe, self.winkel,
+                                      NORMSCHRIFT.ist_kursiv(fam), False, TEXT_ZEILE)
 
     def rahmen(self):
         return self.ecken_welt()
@@ -2368,7 +2848,9 @@ class Bemassung(Element):
         s = h / 2.5
         gap, ueber, tgap = 0.625 * s, 1.25 * s, 0.625 * s
         txt = self.text(faktor, komma)
-        tw = max(max(pdf_textbreite(z, h / CAD_VERSALHOEHE)
+        fam_b = schrift_name(getattr(self, "schriftart", "Arial"))
+        tw = max(max(pdf_textbreite(z, h / CAD_VERSALHOEHE, False,
+                                    fam_b if NORMSCHRIFT.ist_normschrift(fam_b) else None)
                      for z in txt.split("\n")), TEXT_BREITE * h)
         res = {"linien": [], "pfeile": [], "text": None, "mitte": None}
         manuell = self.tx is not None and self.ty is not None
@@ -3000,6 +3482,10 @@ class BlockReferenz(Element):
             el.punkte = [self._welt_pts(x, y) for (x, y) in el.punkte]
             if isinstance(el, Wand):
                 el.dicke *= self.skalierung
+            if isinstance(el, Kabelkanal):
+                el.breite *= self.skalierung
+                el.hoehe *= self.skalierung
+                el.schraffur_abstand *= self.skalierung
             if isinstance(el, (Ellipse, Spline)):
                 # parameters would be stale after the transformation
                 for _k in ("cx", "cy", "a", "b", "rot", "stuetz"):
@@ -3132,6 +3618,36 @@ class BlockReferenz(Element):
         self._cache = (sig, out)
         return out
 
+    def sprengen(self):
+        """Elements for EXPLODE: like aufgeloest(), but attribute definitions stay attribute
+        definitions (tag, prompt, size, position) - their current value becomes the default
+        value - so the exploded block can be changed and made into a block again."""
+        res = self.aufgeloest()
+        out, i = [], 0
+        for el in self.elemente:
+            if isinstance(el, AttributDefinition):
+                wert = self.attribute.get(el.tag, el.wert)
+                gesendet = (el.tag not in self.ausgeblendet
+                            and el.als_text(wert) is not None)
+                k = deepcopy(el)
+                if self.gespiegelt:
+                    k.spiegeln(0.0, 0.0, 0.0, 1.0)
+                self._transformiere(k)
+                k.wert = "" if wert is None else str(wert)
+                if el.tag in self.ausgeblendet:
+                    k.sichtbar = False
+                v = self.text_versatz.get("A:" + el.tag)
+                if v:
+                    k.x += v[0]
+                    k.y += v[1]
+                if gesendet:
+                    i += 1
+                out.append(k)
+            elif i < len(res):
+                out.append(deepcopy(res[i]))
+                i += 1
+        return out
+
     def _maske_welt(self):
         for e in self.aufgeloest():
             if isinstance(e, ElektroMaske) and e._spiegel_aktiv():
@@ -3212,6 +3728,170 @@ class BlockReferenz(Element):
 # ============================================================
 # NEW: global block library (blocks.json)
 # ============================================================
+# ============================================================
+# External references (XREF): another drawing placed like a block, read-only
+# ============================================================
+# Hooks that the application sets:
+#   XREF_LADER(abs_path) -> list of ready-to-draw 2D elements in the coordinate system of the
+#                           referenced file (hidden layers left out, colours already resolved)
+#   XREF_BASIS()         -> folder that relative paths refer to (project folder), or None
+XREF_LADER = None
+XREF_BASIS = None
+XREF_BASIS_STACK = []          # folders of files that are being read (nested references)
+_XREF_CACHE = {}               # abs path -> (mtime, elements)
+XREF_PRUEFSEKUNDEN = 1.0       # how often the file date is looked at (seconds)
+XREF_TIEFE_MAX = 5
+
+
+def xref_netzpfad(pfad):
+    """True for network paths (UNC, \\\\server\\share or //server/share). They are never opened:
+    on Windows merely touching such a path sends the user's login data to the server, so a
+    manipulated drawing could use a reference to spy on it."""
+    p = str(pfad or "").replace("/", "\\")
+    return p.startswith("\\\\")
+
+
+def xref_pfad_aufloesen(pfad, pfad_abs=""):
+    """Absolute path of a reference: relative paths are taken from the folder of the drawing /
+    project (or of the file that contains the reference); if that does not exist, the absolute
+    path stored last is tried."""
+    if pfad and os.path.isabs(pfad):
+        return os.path.normpath(pfad)
+    basis = XREF_BASIS_STACK[-1] if XREF_BASIS_STACK else (XREF_BASIS() if XREF_BASIS else None)
+    kand = os.path.normpath(os.path.join(basis, pfad)) if (basis and pfad) else None
+    if kand and os.path.exists(kand):
+        return kand
+    if pfad_abs and os.path.exists(pfad_abs):
+        return os.path.normpath(pfad_abs)
+    return kand or os.path.normpath(pfad_abs or pfad or "")
+
+
+def xref_cache_leeren(pfad=None):
+    if pfad is None:
+        _XREF_CACHE.clear()
+    else:
+        _XREF_CACHE.pop(os.path.normpath(pfad), None)
+
+
+class XrefElement(BlockReferenz):
+    """A reference to another drawing (.cadjson, .dxf, .dwg). Inserted like a block (position,
+    rotation, scale) but READ-ONLY: only the path is saved, the content is read from the file
+    when it is needed and is updated when the file changes. Hidden layers of the referenced file
+    are left out. Takes no part in the electrical evaluation (device list, cross references, ...).
+    `sichtbar` switches the whole reference on and off."""
+
+    def __init__(self, x, y, pfad, name=None, skalierung=1.0, winkel=0.0, sichtbar=True,
+                 pfad_abs="", **kw):
+        for k in ("block_name", "elemente", "varianten", "variante", "attribute", "ausgeblendet",
+                  "gespiegelt", "sp_dx", "sp_dy", "text_versatz", "typ"):
+            kw.pop(k, None)
+        self.pfad = str(pfad or "")
+        self.pfad_abs = str(pfad_abs or "")
+        self.xname = str(name or os.path.splitext(os.path.basename(self.pfad))[0] or "XREF")
+        self.sichtbar = bool(sichtbar)
+        self.fehler = ""             # runtime: "" = ok, otherwise a short reason
+        self._geladen_mtime = None
+        self._geprueft = 0.0
+        super().__init__(float(x), float(y), self.xname, [], skalierung=skalierung,
+                         winkel=winkel, **kw)
+        self.typ = "xref"
+
+    # ---- loading -------------------------------------------------------------
+    def abs_pfad(self):
+        return xref_pfad_aufloesen(self.pfad, self.pfad_abs)
+
+    def _laden(self, erzwingen=False):
+        """Reads the file if it is new or changed (looked at most once per second)."""
+        jetzt = time.monotonic()
+        if not erzwingen and self._geladen_mtime is not None \
+                and jetzt - self._geprueft < XREF_PRUEFSEKUNDEN:
+            return
+        self._geprueft = jetzt
+        if xref_netzpfad(self.pfad) or xref_netzpfad(self.pfad_abs):
+            self.elemente, self.fehler, self._cache = [], "blockiert", None
+            self._geladen_mtime = -1.0
+            return
+        ap = self.abs_pfad()
+        if xref_netzpfad(ap):
+            self.elemente, self.fehler, self._cache = [], "blockiert", None
+            self._geladen_mtime = -1.0
+            return
+        try:
+            mt = os.path.getmtime(ap)
+        except OSError:
+            if self.fehler != "fehlt":
+                self.elemente, self._cache = [], None
+            self.fehler = "fehlt"
+            self._geladen_mtime = -1.0
+            return
+        if not erzwingen and mt == self._geladen_mtime and not self.fehler:
+            return
+        if len(XREF_BASIS_STACK) >= XREF_TIEFE_MAX:
+            self.elemente, self.fehler, self._cache = [], "zu tief", None
+            return
+        ent = _XREF_CACHE.get(ap)
+        try:
+            if erzwingen or ent is None or ent[0] != mt:
+                if XREF_LADER is None:
+                    raise RuntimeError("kein Lader")
+                ent = (mt, XREF_LADER(ap))
+                _XREF_CACHE[ap] = ent
+            self.elemente = ent[1]
+            self.fehler = ""
+        except Exception as ex:
+            print(f"[KatieCAD] Referenz {ap}: {type(ex).__name__}: {ex}")
+            self.elemente, self.fehler = [], "fehler"
+        self._geladen_mtime = mt
+        self._cache = None
+        if not self.fehler:
+            self.pfad_abs = ap
+
+    def neu_laden(self):
+        """Reads the file again (button "Update")."""
+        xref_cache_leeren(self.abs_pfad())
+        self._laden(erzwingen=True)
+
+    def anzahl(self):
+        self._laden()
+        return len(self.elemente)
+
+    # ---- read-only: no attributes, no device ------------------------------------
+    def attribut_definitionen(self):
+        return []
+
+    def geraet_maske(self):
+        return None
+
+    def setze_variante(self, index):
+        return False
+
+    # ---- Element API ----------------------------------------------------------
+    def aufgeloest(self):
+        if not self.sichtbar:
+            return []
+        self._laden()
+        return super().aufgeloest()
+
+    def bbox(self):
+        if not self.sichtbar:
+            return (self.x, self.y, self.x, self.y)
+        self._laden()
+        return super().bbox()
+
+    def griffe(self):
+        return [("p", self.x, self.y)]
+
+    def sprengen(self):
+        return [self]                # a reference cannot be exploded (the app does not offer it)
+
+    def to_dict(self):
+        d = {"typ": "xref", "pfad": self.pfad, "pfad_abs": self.pfad_abs, "name": self.xname,
+             "x": self.x, "y": self.y, "skalierung": self.skalierung, "winkel": self.winkel,
+             "sichtbar": self.sichtbar, "layer": self.layer, "farbe": self.farbe,
+             "linientyp": self.linientyp, "eig_farbe": self.eig_farbe, "staerke": self.staerke}
+        return d
+
+
 class BlockBibliothek:
     """Block library shared across drawings.
 
@@ -4546,12 +5226,31 @@ class Klemme(_FestMaske):
               ("PER", -3.0, -5.5, 1.5, "mitte_rechts"),
               ("NUM", 2.0, 0.0, 1.75, "mitte_links"))
 
-    def __init__(self, x, y, werte=None, **kw):
+    # Second representation "kasten": a rectangle with the number (NUM) in the middle, so that
+    # terminals placed side by side (distance KASTEN_B) form a terminal strip.
+    DARSTELLUNGEN = ("kreis", "kasten")
+    KASTEN_B = 5.0
+    KASTEN_H = 8.0
+    KASTEN_NUM = 2.5
+
+    def __init__(self, x, y, werte=None, darstellung="kreis", **kw):
         super().__init__("klemme", x, y, werte, **kw)
+        self.darstellung = darstellung if darstellung in self.DARSTELLUNGEN else "kreis"
+
+    def to_dict(self):
+        d = super().to_dict()
+        if self.darstellung == "kreis":
+            d.pop("darstellung", None)          # old files / circle: nothing to save
+        return d
+
+    def _hoehe(self):
+        return self.KASTEN_H if self.darstellung == "kasten" else self.DURCHMESSER
 
     def _zeilen(self):
         """IND at the circle; MAN (only when filled in), TYP and PER below it, one line each.
         Hidden fields leave no gap: the visible ones move up."""
+        if self.darstellung == "kasten":
+            return self._zeilen_kasten()
         out = [z for z in self.ZEILEN if z[0] == "IND"]
         y = -3.0
         for tag in ("MAN", "TYP", "PER"):
@@ -4566,13 +5265,34 @@ class Klemme(_FestMaske):
         # Empty fields stay empty (terminals should be able to sit close together)
         return _FestMaske.aufgeloest(self, False)
 
+    def _zeilen_kasten(self):
+        """Rectangle variant: IND left of the box (at its middle), TYP/PER below IND,
+        NUM centred in the box."""
+        b2 = self.KASTEN_B / 2.0
+        out = [("IND", -b2 - 1.0, 0.0, 2.5, "mitte_rechts")]
+        y = -3.0
+        for tag in ("MAN", "TYP", "PER"):
+            if tag in self.ausgeblendet or (tag == "MAN" and not self.werte.get("MAN", "")):
+                continue
+            out.append((tag, -b2 - 1.0, y, 1.5, "mitte_rechts"))
+            y -= 2.5
+        out.append(("NUM", 0.0, 0.0, self.KASTEN_NUM, "mitte_zentriert"))
+        return out
+
     def anschluss_oben(self):
-        return (self.x, self.y + self.DURCHMESSER / 2.0)
+        return (self.x, self.y + self._hoehe() / 2.0)
 
     def anschluss_unten(self):
-        return (self.x, self.y - self.DURCHMESSER / 2.0)
+        return (self.x, self.y - self._hoehe() / 2.0)
+
+    def kasten_ecken(self):
+        b2, h2 = self.KASTEN_B / 2.0, self.KASTEN_H / 2.0
+        return [(self.x - b2, self.y - h2), (self.x + b2, self.y - h2),
+                (self.x + b2, self.y + h2), (self.x - b2, self.y + h2)]
 
     def _zusatz(self, ph, st):
+        if self.darstellung == "kasten":
+            return [Polylinie(self.kasten_ecken(), True, staerke=0.25, **st)]
         return [Kreis(self.x, self.y, self.DURCHMESSER / 2.0,
                       staerke=0.25, **st)]
 
@@ -4765,8 +5485,11 @@ class Koerper3D(Element):
 
     def __init__(self, art="prisma", profil=None, z0=0.0, hoehe=10.0, spitze=None,
                  rund=False, kugel=None, bez="", loecher=None, ebene=None,
-                 ausschnitte=None, glatt=None, r_oben=0.0, r_unten=0.0, netzdaten=None, **kw):
+                 ausschnitte=None, glatt=None, r_oben=0.0, r_unten=0.0, netzdaten=None,
+                 kanal=None, **kw):
         super().__init__("koerper3d", **kw)
+        # cable duct piece: {"art": "gerade" | "verbinder" | "winkel" | "t", "breite": mm}
+        self.kanal = dict(kanal) if isinstance(kanal, dict) else None
         # art "netz": merged body (union of several bodies) = free mesh
         # {"p": [[x, y, z]...], "k": [[i, j]...] edges, "f": [[i, j, k...]...] faces}
         self.netzdaten = None if not netzdaten else {
@@ -5169,14 +5892,16 @@ class Gruppe3D(Element):
 class Skizze3D(Element):
     """2D shape drawn on a work plane in space (a face of a 3D body or the
     ground plane). Used to pull up (extrude) or to cut a hole / pocket."""
-    FORMEN = ("kreis", "rechteck", "polylinie", "linie")
+    FORMEN = ("kreis", "rechteck", "polylinie", "linie", "bogen", "ellipse", "spline")
+    OFFEN = ("linie", "bogen", "spline")             # open shapes (cannot be pulled up)
+    MAX_PUNKTE = 500
 
     def __init__(self, form="kreis", ebene=None, daten=None, **kw):
         super().__init__("skizze3d", **kw)
         self.form = form if form in self.FORMEN else "kreis"
         self.ebene = _ebene_tuple(ebene) or BODEN_EBENE
         self.daten = [list(d) if isinstance(d, (list, tuple)) else float(d)
-                      for d in (daten or [])]
+                      for d in (daten or [])][:self.MAX_PUNKTE]
 
     def profil(self):
         d = self.daten
@@ -5189,10 +5914,30 @@ class Skizze3D(Element):
             return [(float(p[0]), float(p[1])) for p in d]
         if self.form == "linie" and len(d) >= 4:
             return [(float(d[0]), float(d[1])), (float(d[2]), float(d[3]))]
+        if self.form == "bogen" and len(d) >= 6:
+            return bogen_3punkt_profil((d[0], d[1]), (d[2], d[3]), (d[4], d[5]))
+        if self.form == "ellipse" and len(d) >= 4:
+            try:
+                a_, b_ = abs(float(d[2])), abs(float(d[3]))
+                rot = float(d[4]) if len(d) > 4 else 0.0
+                if not all(math.isfinite(v) for v in (a_, b_, rot, float(d[0]), float(d[1]))) \
+                        or max(a_, b_) > 1e9:
+                    return []
+                return ellipse_punkte(float(d[0]), float(d[1]), max(a_, 1e-9), max(b_, 1e-9), rot, 64)
+            except (TypeError, ValueError):
+                return []
+        if self.form == "spline" and len(d) >= 2:
+            try:
+                stuetz = [(float(p[0]), float(p[1])) for p in d]
+            except (TypeError, ValueError, IndexError):
+                return []
+            if not all(math.isfinite(v) for p in stuetz for v in p):
+                return []
+            return spline_punkte(stuetz, False, 12)
         return []
 
     def geschlossen(self):
-        return self.form != "linie"
+        return self.form not in self.OFFEN
 
     def rund(self):
         return self.form == "kreis"
@@ -5237,8 +5982,10 @@ class Skizze3D(Element):
 
     def skalieren(self, cx, cy, f):
         self.ebene = _ebene_skalieren(self.ebene, cx, cy, f)
-        if self.form == "polylinie":
+        if self.form in ("polylinie", "spline"):
             self.daten = [[p[0] * f, p[1] * f] for p in self.daten]
+        elif self.form == "ellipse":                      # centre, a, b scale; the angle does not
+            self.daten = [v * f for v in self.daten[:4]] + list(self.daten[4:])
         else:
             self.daten = [v * f for v in self.daten]
 
@@ -5249,6 +5996,10 @@ class Skizze3D(Element):
             self.daten = [d[0], -d[1], d[2]]
         elif self.form in ("rechteck", "linie") and len(d) >= 4:
             self.daten = [d[0], -d[1], d[2], -d[3]]
+        elif self.form == "bogen" and len(d) >= 6:
+            self.daten = [d[0], -d[1], d[2], -d[3], d[4], -d[5]]
+        elif self.form == "ellipse" and len(d) >= 4:
+            self.daten = [d[0], -d[1], d[2], d[3], -(d[4] if len(d) > 4 else 0.0)]
         else:
             self.daten = [[p[0], -p[1]] for p in d]
 
@@ -5970,3 +6721,649 @@ def _sp_raum(e, ax, ay, bx, by):
 
 
 _inst(Raum, skalieren=_sk_raum, spiegeln=_sp_raum)
+
+
+DECKE_LAYER = "Decken"
+DECKE_LAYER_FARBE = ("#d9a066", 0.25)             # colour, line weight of the automatic slab layer
+DECKE_ARTEN = ("boden", "decke")
+DECKE_VORGABE = {"boden": (200.0, 0.0), "decke": (200.0, 2500.0)}     # (thickness, height) in mm
+
+
+class Decke(Polylinie):
+    """Floor slab / ceiling: closed outline `punkte` (plan), thickness `dicke` and `hoehe`.
+    art "boden": `hoehe` is the TOP edge (the slab goes down); art "decke": `hoehe` is the
+    UNDERSIDE (the slab goes up). Flat outline in 2D, solid in the 3D view."""
+
+    def __init__(self, punkte, geschlossen=True, art="decke", dicke=200.0, hoehe=2500.0, etage=0,
+                 **kw):
+        kw.pop("_netz3d", None)
+        kw.pop("_zbasis", None)
+        kw.pop("_aussparungen", None)
+        super().__init__(punkte, True, **kw)
+        self.typ = "decke"
+        self.art = art if art in DECKE_ARTEN else "decke"
+        self.dicke = max(1.0, float(dicke))
+        self.hoehe = float(hoehe)       # above the floor level of its storey
+        self.etage = _etage_klemmen(etage)
+        self._zbasis = 0.0
+        self._aussparungen = []         # openings (stairs), runtime only: [[(x, y)]]
+
+    def z_bereich(self):
+        """(z_from, z_to) of the slab, absolute (including the floor level of the storey)."""
+        b = getattr(self, "_zbasis", 0.0)
+        if self.art == "boden":
+            return b + self.hoehe - self.dicke, b + self.hoehe
+        return b + self.hoehe, b + self.hoehe + self.dicke
+
+    def to_dict(self):
+        d = super().to_dict()
+        d.pop("_zbasis", None)
+        d.pop("_netz3d", None)
+        d.pop("_aussparungen", None)
+        return d
+
+
+def _loch_im_polygon(loch, poly):
+    """True when the polygon `loch` lies completely inside `poly` (not touching its edges)."""
+    n, m = len(poly), len(loch)
+    for (x, y) in loch:
+        if not _punkt_in_polygon(x, y, poly):
+            return False
+        if any(abstand_punkt_segment(x, y, poly[i][0], poly[i][1], poly[(i + 1) % n][0],
+                                     poly[(i + 1) % n][1]) < 0.5 for i in range(n)):
+            return False
+    for i in range(m):
+        a, b = loch[i], loch[(i + 1) % m]
+        for j in range(n):
+            c, d = poly[j], poly[(j + 1) % n]
+            d1 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            d2 = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0])
+            d3 = (d[0] - c[0]) * (a[1] - c[1]) - (d[1] - c[1]) * (a[0] - c[0])
+            d4 = (d[0] - c[0]) * (b[1] - c[1]) - (d[1] - c[1]) * (b[0] - c[0])
+            if d1 * d2 < 0 and d3 * d4 < 0:
+                return False
+    return True
+
+
+def decken_aussparungen(elemente):
+    """Stairs cut an opening into the ceiling of their storey (runtime only): every ceiling
+    (art "decke") gets `_aussparungen`, the outlines of the stair openings that lie completely
+    inside it."""
+    treppen = [e for e in elemente if isinstance(e, Treppe) and e.durchbruch]
+    for d in elemente:
+        if not isinstance(d, Decke):
+            continue
+        d._aussparungen = []
+        if d.art != "decke" or len(d.punkte) < 3:
+            continue
+        for t in treppen:
+            if t.etage != d.etage:
+                continue
+            for loch in t.deckenoeffnung(d.hoehe):
+                if len(loch) >= 3 and _loch_im_polygon(loch, d.punkte):
+                    d._aussparungen.append([tuple(p) for p in loch])
+
+
+def _sk_decke(e, cx, cy, f):
+    _sk_poly(e, cx, cy, f)
+    e.dicke *= f
+
+
+_inst(Decke, skalieren=_sk_decke, spiegeln=lambda e, ax, ay, bx, by: _sp_poly(e, ax, ay, bx, by))
+
+
+# ============================================================
+# Stairs
+# ============================================================
+TREPPE_LAYER = "Treppen"
+TREPPE_LAYER_FARBE = ("#7fd1d9", 0.25)
+TREPPE_ARTEN = ("gerade", "l", "u", "wendel")
+TREPPE_BAUWEISEN = ("massiv", "frei")
+TREPPE_STEIGUNG_ZIEL = 175.0                   # usual riser height (mm) for the automatic number of risers
+TREPPE_GELAENDER = ("keins", "links", "rechts", "beidseitig")
+TREPPE_SCHNITT = 1000.0                        # plan cut height: treads above it are drawn dashed
+TREPPE_KOPFFREIHEIT = 2000.0                   # headroom: where the ceiling opening starts
+
+
+class Treppe(Element):
+    """Stair. (x, y) = middle of the entry edge, `winkel` = running direction (degrees).
+    art: "gerade" (straight), "l" (two runs, 90 deg landing), "u" (two runs, 180 deg landing,
+    gap `auge` between the runs), "wendel" (spiral about (x, y): inner radius `r_innen`,
+    sweep `drehwinkel`). `richtung`: turn to the "links" / "rechts". `hoehe`: total rise to the
+    next floor level; `steigungen` = number of risers (0 = automatic, about 175 mm each).
+    `bauweise`: "massiv" (blocks down to the floor) or "frei" (thin treads, thickness `dicke`).
+    The top tread is the floor of the next storey (n risers, n - 1 treads / landing)."""
+
+    def __init__(self, x=0.0, y=0.0, winkel=0.0, art="gerade", breite=1000.0, hoehe=2700.0,
+                 steigungen=0, auftritt=280.0, dicke=40.0, bauweise="massiv", richtung="links",
+                 auge=100.0, r_innen=100.0, drehwinkel=270.0, etage=0, gelaender="keins",
+                 gelaender_hoehe=900.0, wangen=False, bruchlinie=False, durchbruch=True, **kw):
+        for k in ("_netz3d", "_zbasis"):
+            kw.pop(k, None)
+        super().__init__("treppe", **kw)
+        self.x, self.y = _endlich(x, 0.0, -1e8, 1e8), _endlich(y, 0.0, -1e8, 1e8)
+        self.winkel = _endlich(winkel, 0.0, -1e5, 1e5)
+        self.art = art if art in TREPPE_ARTEN else "gerade"
+        self.breite = _endlich(breite, 1000.0, 200.0, 20000.0)
+        self.hoehe = _endlich(hoehe, 2700.0, 100.0, 30000.0)
+        self.steigungen = int(_endlich(steigungen, 0, 0, 200))
+        self.auftritt = _endlich(auftritt, 280.0, 50.0, 2000.0)
+        self.dicke = _endlich(dicke, 40.0, 5.0, 500.0)
+        self.bauweise = bauweise if bauweise in TREPPE_BAUWEISEN else "massiv"
+        self.richtung = "rechts" if richtung == "rechts" else "links"
+        self.auge = _endlich(auge, 100.0, 0.0, 5000.0)
+        self.r_innen = _endlich(r_innen, 100.0, 20.0, 10000.0)
+        self.drehwinkel = _endlich(drehwinkel, 270.0, 30.0, 720.0)
+        self.etage = _etage_klemmen(etage)
+        self.gelaender = gelaender if gelaender in TREPPE_GELAENDER else "keins"
+        self.gelaender_hoehe = _endlich(gelaender_hoehe, 900.0, 300.0, 3000.0)
+        self.wangen = bool(wangen)              # side stringers
+        self.bruchlinie = bool(bruchlinie)      # plan: break line, treads above the cut dashed
+        self.durchbruch = bool(durchbruch)      # opening in the ceiling above the stair
+        self._zbasis = 0.0
+
+    def to_dict(self):
+        d = super().to_dict()
+        d.pop("_zbasis", None)
+        d.pop("_netz3d", None)
+        return d
+
+    # ---- numbers ----------------------------------------------------------
+    def anzahl(self):
+        """Number of risers."""
+        n = self.steigungen if self.steigungen >= 2 else int(round(self.hoehe / TREPPE_STEIGUNG_ZIEL))
+        return max(4 if self.art in ("l", "u") else 2, min(200, n))
+
+    def steigung(self):
+        return self.hoehe / self.anzahl()
+
+    def schrittmass(self):
+        """2 x riser + tread (the comfortable stride is about 600 - 640 mm)."""
+        return 2.0 * self.steigung() + self.auftritt
+
+    # ---- geometry ---------------------------------------------------------
+    def _w(self, u, v):
+        a = math.radians(self.winkel)
+        return (self.x + u * math.cos(a) - v * math.sin(a), self.y + u * math.sin(a) + v * math.cos(a))
+
+    def _rechteck(self, u0, v0, u1, v1):
+        ua, ub = min(u0, u1), max(u0, u1)
+        va, vb = min(v0, v1), max(v0, v1)
+        return [self._w(ua, va), self._w(ub, va), self._w(ub, vb), self._w(ua, vb)]
+
+    def stufen(self):
+        """[(polygon (outline of the tread / landing), level, [convex pieces])] in world
+        coordinates. Level k lies k * riser height above the floor."""
+        return [e[:3] for e in self._stufen_voll() if e[0] is not None]
+
+    def _stufen_voll(self):
+        """Like stufen(), with a 4th item per tread: the points of the entry edge on the
+        (left, right) side of the walking direction: ([left points], [right points]) in world
+        coordinates (landings have extra corner points). The last item is the end edge of the
+        stair, level n, with an empty polygon: (None, n, [], (left, right))."""
+        n, t, b = self.anzahl(), self.auftritt, self.breite
+        s = 1.0 if self.richtung == "links" else -1.0
+        out = []
+
+        def W(u, v):
+            return self._w(u, v)
+
+        def rect(level, u0, v0, u1, v1, ein=None):
+            q = self._rechteck(u0, v0, u1, v1)
+            out.append((q, level, [q], ein))
+
+        def gerade_ein(u):                      # entry edge across the run (walking along +u)
+            return ([W(u, b / 2)], [W(u, -b / 2)])
+
+        if self.art == "gerade":
+            for i in range(1, n):
+                rect(i, (i - 1) * t, -b / 2, i * t, b / 2, gerade_ein((i - 1) * t))
+            out.append((None, n, [], gerade_ein((n - 1) * t)))
+        elif self.art in ("l", "u"):
+            L = n // 2
+            for i in range(1, L):
+                rect(i, (i - 1) * t, -b / 2, i * t, b / 2, gerade_ein((i - 1) * t))
+            u0 = (L - 1) * t
+            # inner / outer side of the turn -> left / right of the walking direction
+            def lr(innen, aussen):
+                return (innen, aussen) if s > 0 else (aussen, innen)
+            if self.art == "l":
+                ein_i = [W(u0, s * b / 2)]
+                ein_a = [W(u0, -s * b / 2), W(u0 + b, -s * b / 2)]
+                rect(L, u0, -b / 2, u0 + b, b / 2, lr(ein_i, ein_a))
+                for j in range(1, n - L):
+                    v = s * (b / 2 + (j - 1) * t)
+                    rect(L + j, u0, v, u0 + b, s * (b / 2 + j * t), lr([W(u0, v)], [W(u0 + b, v)]))
+                v = s * (b / 2 + (n - L - 1) * t)
+                out.append((None, n, [], lr([W(u0, v)], [W(u0 + b, v)])))
+            else:
+                ein_i = [W(u0, s * b / 2), W(u0, s * (b / 2 + self.auge))]
+                ein_a = [W(u0, -s * b / 2), W(u0 + b, -s * b / 2), W(u0 + b, s * (1.5 * b + self.auge))]
+                rect(L, u0, -s * b / 2, u0 + b, s * (1.5 * b + self.auge), lr(ein_i, ein_a))
+                vi, va = s * (b / 2 + self.auge), s * (1.5 * b + self.auge)
+                for j in range(1, n - L):
+                    u = u0 - (j - 1) * t
+                    rect(L + j, u, vi, u0 - j * t, va, lr([W(u, vi)], [W(u, va)]))
+                u = u0 - (n - L - 1) * t
+                out.append((None, n, [], lr([W(u, vi)], [W(u, va)])))
+        else:                                                   # spiral
+            r0, r1 = self.r_innen, self.r_innen + b
+            dth = math.radians(self.drehwinkel) / (n - 1)
+            seg = max(2, int(math.ceil(math.degrees(dth) / 20.0)))
+            for i in range(1, n):
+                a0 = s * (i - 1) * dth
+                innen, aussen, teile = [], [], []
+                for k in range(seg + 1):
+                    ph = a0 + s * dth * k / seg
+                    innen.append(self._w(r0 * math.cos(ph), r0 * math.sin(ph)))
+                    aussen.append(self._w(r1 * math.cos(ph), r1 * math.sin(ph)))
+                for k in range(seg):
+                    teile.append([innen[k], aussen[k], aussen[k + 1], innen[k + 1]])
+                li = ([innen[0]], [aussen[0]]) if s > 0 else ([aussen[0]], [innen[0]])
+                out.append((innen + list(reversed(aussen)), i, teile, li))
+            ph = s * (n - 1) * dth
+            pi_, pa_ = W(r0 * math.cos(ph), r0 * math.sin(ph)), W(r1 * math.cos(ph), r1 * math.sin(ph))
+            out.append((None, n, [], ([pi_], [pa_]) if s > 0 else ([pa_], [pi_])))
+        return out
+
+    def lauflinie(self):
+        """Walking line with arrow head: [(points, False)]."""
+        n, t, b = self.anzahl(), self.auftritt, self.breite
+        s = 1.0 if self.richtung == "links" else -1.0
+        if self.art == "gerade":
+            pl = [(0.0, 0.0), ((n - 1) * t, 0.0)]
+        elif self.art in ("l", "u"):
+            L = n // 2
+            u0 = (L - 1) * t + b / 2
+            if self.art == "l":
+                pl = [(0.0, 0.0), (u0, 0.0), (u0, s * (b / 2 + (n - 1 - L) * t))]
+            else:
+                pl = [(0.0, 0.0), (u0, 0.0), (u0, s * (b + self.auge)), ((L - 1) * t - (n - 1 - L) * t, s * (b + self.auge))]
+        else:
+            rm = self.r_innen + b / 2
+            sw = math.radians(self.drehwinkel)
+            pl = [(rm * math.cos(s * sw * k / 24), rm * math.sin(s * sw * k / 24)) for k in range(25)]
+        pts = [self._w(*p) for p in pl]
+        out = [(pts, False)]
+        (ax, ay), (bx, by) = pts[-2], pts[-1]
+        d = math.hypot(bx - ax, by - ay) or 1.0
+        ux, uy = (bx - ax) / d, (by - ay) / d
+        k = min(150.0, b * 0.25)
+        for sgn in (1, -1):
+            out.append(([(bx, by), (bx - ux * k + sgn * -uy * k * 0.5, by - uy * k + sgn * ux * k * 0.5)], False))
+        return out
+
+    def prims(self):
+        h = self.steigung()
+        out = []
+        for q, lv, _t in self.stufen():
+            if self.bruchlinie and lv * h > TREPPE_SCHNITT + 1e-6:     # above the cut: dashed
+                out.extend(_gestrichelt(q))
+            else:
+                out.append((q, True))
+        out += self.lauflinie()
+        if self.bruchlinie:
+            out += self._bruchlinie()
+        return out
+
+    def prims_unten(self):
+        """Plan view of the stair seen from the storey above (it comes from below): all treads
+        dashed, with the walking line."""
+        out = []
+        for q, _lv, _t in self.stufen():
+            out.extend(_gestrichelt(q))
+        return out + self.lauflinie()
+
+    def _bruchlinie(self):
+        """Zig-zag break line across the stair at the first tread above the cut height."""
+        h = self.steigung()
+        for _q, lv, _t, ein in self._stufen_voll():
+            if _q is not None and lv * h > TREPPE_SCHNITT + 1e-6:
+                (ax, ay), (bx, by) = ein[0][0], ein[1][0]
+                ex, ey = bx - ax, by - ay
+                ln = math.hypot(ex, ey)
+                if ln < 1e-6:
+                    return []
+                nx, ny = -ey / ln, ex / ln
+                k = min(120.0, ln * 0.12)
+
+                def P(f, w=0.0):
+                    return (ax + ex * f + nx * k * w, ay + ey * f + ny * k * w)
+                return [([P(0), P(0.38), P(0.46, 1), P(0.54, -1), P(0.62), P(1)], False)]
+        return []
+
+    # ---- railing, stringers, ceiling opening -------------------------------
+    def seitenpfad(self, seite):
+        """Nodes [(x, y, level)] along the left / right side of the stair (walking direction),
+        one per tread entry edge (plus corner points of landings and the end of the stair)."""
+        i = 0 if seite == "links" else 1
+        out = []
+        for q, lv, _t, ein in self._stufen_voll():
+            for p in ein[i]:
+                out.append((p[0], p[1], float(lv)))
+        return out
+
+    def seiten_gelaender(self):
+        return {"keins": [], "links": ["links"], "rechts": ["rechts"],
+                "beidseitig": ["links", "rechts"]}[self.gelaender]
+
+    def gelaender3d(self):
+        """Railing / stringers as simple elements (z relative to the floor of the storey):
+        {"schienen": [[(x, y, z)]] (handrail centre lines), "pfosten": [(x, y, z0, z1)],
+        "wangen": [[(x, y, z)]] (top edge of the stringers)}."""
+        h = self.steigung()
+        gh = self.gelaender_hoehe
+        schienen, pfosten, wangen = [], [], []
+        for seite in self.seiten_gelaender():
+            kn = [(x, y, lv * h) for x, y, lv in self.seitenpfad(seite)]
+            if len(kn) < 2:
+                continue
+            schienen.append([(x, y, z + gh) for x, y, z in kn])
+            for i, (x, y, z) in enumerate(kn):
+                gleich = any(abs(kn[j][0] - x) < 1e-6 and abs(kn[j][1] - y) < 1e-6
+                             for j in (i - 1, i + 1) if 0 <= j < len(kn))
+                if i % 3 == 0 or i == len(kn) - 1 or gleich:
+                    pfosten.append((x, y, z, z + gh))
+        if self.wangen:
+            for seite in ("links", "rechts"):
+                kn = [(x, y, lv * h) for x, y, lv in self.seitenpfad(seite)]
+                if len(kn) >= 2:
+                    wangen.append(kn)
+        return {"schienen": schienen, "pfosten": pfosten, "wangen": wangen}
+
+    def _lokal(self, x, y):
+        a = math.radians(self.winkel)
+        dx, dy = x - self.x, y - self.y
+        return dx * math.cos(a) + dy * math.sin(a), -dx * math.sin(a) + dy * math.cos(a)
+
+    def deckenoeffnung(self, unterkante, rand=0.0):
+        """Outline(s) [[(x, y)]] of the opening a ceiling with the underside `unterkante`
+        (relative to the floor of the storey) needs: everything of the stair that lies above the
+        headroom height below the ceiling. [] when `durchbruch` is off or nothing reaches it."""
+        if not self.durchbruch:
+            return []
+        h = self.steigung()
+        sel = [(q, lv) for q, lv, _t in self.stufen() if lv * h + TREPPE_KOPFFREIHEIT > unterkante]
+        if not sel:
+            return []
+        if self.art == "wendel":
+            n = self.anzahl()
+            dth = self.drehwinkel / (n - 1)
+            if len(sel) * dth >= 330.0:                          # (almost) a full turn: circle
+                r = self.r_innen + self.breite + rand
+                return [[self._w(r * math.cos(2 * math.pi * k / 24), r * math.sin(2 * math.pi * k / 24))
+                         for k in range(24)]]
+            innen, aussen = [], []
+            for q, _lv in sel:
+                half = len(q) // 2
+                i_, a_ = list(q[:half]), list(reversed(q[half:]))
+                innen += i_ if not innen else i_[1:]
+                aussen += a_ if not aussen else a_[1:]
+            return [innen + list(reversed(aussen))]
+        rects = []
+        for q, _lv in sel:
+            loc = [self._lokal(*p) for p in q]
+            us, vs = [p[0] for p in loc], [p[1] for p in loc]
+            rects.append((min(us) - rand, min(vs) - rand, max(us) + rand, max(vs) + rand))
+        return [[self._w(u, v) for u, v in lp] for lp in _rechtecke_vereinigen(rects)]
+
+    def stuecke3d(self):
+        """The stair as boxes for the 3D view: [(convex polygon, z_from, z_to)] (relative to the
+        floor level of the storey)."""
+        h = self.steigung()
+        out = []
+        for _q, lv, teile in self.stufen():
+            zb = lv * h
+            if self.bauweise == "massiv":
+                # solid: blocks down to the floor; a spiral is a helix slab (one riser thick)
+                za = max(0.0, zb - h) if self.art == "wendel" else 0.0
+            else:
+                za = max(0.0, zb - self.dicke)
+            for q in teile:
+                out.append((q, za, zb))
+        return out
+
+    # ---- object behaviour ---------------------------------------------------
+    def bbox(self):
+        pts = [p for q, _l, _t in self.stufen() for p in q]
+        if not pts:
+            return (self.x, self.y, self.x, self.y)
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        return (min(xs), min(ys), max(xs), max(ys))
+
+    def punkt_im_koerper(self, x, y, tol=0.0):
+        for q, _l, _t in self.stufen():
+            if _punkt_in_polygon(x, y, q):
+                return True
+            if tol > 0 and any(abstand_punkt_segment(x, y, q[i][0], q[i][1], q[(i + 1) % len(q)][0],
+                                                     q[(i + 1) % len(q)][1]) <= tol
+                               for i in range(len(q))):
+                return True
+        return False
+
+    def trifft(self, x, y, tol=0.0):
+        return self.punkt_im_koerper(x, y, tol)
+
+    def verschieben(self, dx, dy):
+        self.x += dx
+        self.y += dy
+
+    def drehen(self, cx, cy, winkel_deg):
+        self.x, self.y = punkte_drehen(self.x, self.y, cx, cy, winkel_deg)
+        self.winkel = (self.winkel + winkel_deg) % 360.0
+
+    def griffe(self):
+        a = math.radians(self.winkel)
+        k = max(500.0, self.breite)
+        return [("c", self.x, self.y), ("r", self.x + k * math.cos(a), self.y + k * math.sin(a))]
+
+    def griff_bewegen(self, griff_id, x, y):
+        if griff_id == "c":
+            self.x, self.y = x, y
+        elif griff_id == "r" and math.hypot(x - self.x, y - self.y) > 1e-6:
+            self.winkel = math.degrees(math.atan2(y - self.y, x - self.x)) % 360.0
+
+
+def _gestrichelt(poly, strich=120.0, luecke=90.0):
+    """Closed polygon as dashed segments [([p, q], False)]."""
+    out = []
+    n = len(poly)
+    rest, an = strich, True                    # remaining length of the current dash / gap
+    for i in range(n):
+        (ax, ay), (bx, by) = poly[i], poly[(i + 1) % n]
+        ln = math.hypot(bx - ax, by - ay)
+        pos = 0.0
+        while pos < ln - 1e-9:
+            schritt = min(rest, ln - pos)
+            if an:
+                f0, f1 = pos / ln, (pos + schritt) / ln
+                out.append(([(ax + (bx - ax) * f0, ay + (by - ay) * f0),
+                             (ax + (bx - ax) * f1, ay + (by - ay) * f1)], False))
+            pos += schritt
+            rest -= schritt
+            if rest <= 1e-9:
+                an = not an
+                rest = strich if an else luecke
+    return out
+
+
+def _rechtecke_vereinigen(rects):
+    """Outline(s) of the union of axis-parallel rectangles (u0, v0, u1, v1): counter-clockwise
+    polygons with the collinear points removed."""
+    def k(v):
+        return round(v, 3)
+    us = sorted({k(r[0]) for r in rects} | {k(r[2]) for r in rects})
+    vs = sorted({k(r[1]) for r in rects} | {k(r[3]) for r in rects})
+    voll = set()
+    for i in range(len(us) - 1):
+        for j in range(len(vs) - 1):
+            mu, mv = (us[i] + us[i + 1]) / 2, (vs[j] + vs[j + 1]) / 2
+            if any(r[0] - 1e-6 <= mu <= r[2] + 1e-6 and r[1] - 1e-6 <= mv <= r[3] + 1e-6 for r in rects):
+                voll.add((i, j))
+    kanten = {}
+    for (i, j) in voll:
+        if (i, j - 1) not in voll:
+            kanten.setdefault((us[i], vs[j]), []).append((us[i + 1], vs[j]))
+        if (i + 1, j) not in voll:
+            kanten.setdefault((us[i + 1], vs[j]), []).append((us[i + 1], vs[j + 1]))
+        if (i, j + 1) not in voll:
+            kanten.setdefault((us[i + 1], vs[j + 1]), []).append((us[i], vs[j + 1]))
+        if (i - 1, j) not in voll:
+            kanten.setdefault((us[i], vs[j + 1]), []).append((us[i], vs[j]))
+    loops = []
+    while kanten:
+        start = next(iter(kanten))
+        lp, p = [start], start
+        while True:
+            nxt = kanten[p].pop()
+            if not kanten[p]:
+                del kanten[p]
+            if nxt == start:
+                break
+            lp.append(nxt)
+            p = nxt
+            if p not in kanten:
+                break
+        out = []                                  # remove collinear points
+        n = len(lp)
+        for i in range(n):
+            a, b, c = lp[i - 1], lp[i], lp[(i + 1) % n]
+            if abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) > 1e-9:
+                out.append(b)
+        if len(out) >= 3:
+            loops.append(out)
+    return loops
+
+
+def _sk_treppe(e, cx, cy, f):
+    e.gelaender_hoehe *= f
+    e.x, e.y = _skal_pt(e.x, e.y, cx, cy, f)
+    e.breite *= f
+    e.auftritt *= f
+    e.auge *= f
+    e.r_innen *= f
+
+
+def _sp_treppe(e, ax, ay, bx, by):
+    e.x, e.y = punkt_spiegeln(e.x, e.y, ax, ay, bx, by)
+    e.winkel = (2 * _phi(ax, ay, bx, by) - e.winkel) % 360.0
+    e.richtung = "rechts" if e.richtung == "links" else "links"
+    e.gelaender = {"links": "rechts", "rechts": "links"}.get(e.gelaender, e.gelaender)
+
+
+_inst(Treppe, skalieren=_sk_treppe, spiegeln=_sp_treppe)
+
+
+# ============================================================
+# Roofs
+# ============================================================
+DACH_LAYER = "Dächer"
+DACH_LAYER_FARBE = ("#c97b5a", 0.25)
+DACH_VORGABE = {"neigung": 35.0, "spitz": True, "firsthoehe": 2000.0, "traufe": WAND_HOEHE_STANDARD + 200.0}
+
+
+class Dach(Polylinie):
+    """Roof over a closed outline `punkte` (the eaves). Every edge slopes inwards by `neigung`
+    degrees (hip roof); edges listed in `giebel` (numbers 1..n, edge k runs from point k to point
+    k+1) are gable ends (vertical). `spitz`: the roof runs up to the ridge / peak, otherwise it is
+    cut `firsthoehe` mm above the eaves (flat top). `traufe`: height of the eaves above the floor
+    of the storey. Solid in the 3D view only; the plan shows outline, ridges, hips and valleys."""
+
+    def __init__(self, punkte, geschlossen=True, neigung=35.0, spitz=True, firsthoehe=2000.0,
+                 traufe=WAND_HOEHE_STANDARD + 200.0, giebel=None, etage=0, **kw):
+        for k in ("_netz3d", "_zbasis", "_dachgeo"):
+            kw.pop(k, None)
+        super().__init__(punkte, True, **kw)
+        self.typ = "dach"
+        self.neigung = _endlich(neigung, 35.0, 5.0, 85.0)
+        self.spitz = bool(spitz)
+        self.firsthoehe = _endlich(firsthoehe, 2000.0, 10.0, 50000.0)
+        self.traufe = _endlich(traufe, WAND_HOEHE_STANDARD + 200.0, -1e5, 1e5)
+        self.giebel = sorted({int(g) for g in (giebel or []) if isinstance(g, (int, float)) and g == g
+                              and 1 <= g <= max(1, len(self.punkte))})
+        self.etage = _etage_klemmen(etage)
+        self._zbasis = 0.0
+
+    def to_dict(self):
+        d = super().to_dict()
+        for k in ("_zbasis", "_netz3d", "_dachgeo"):
+            d.pop(k, None)
+        return d
+
+    def neigungen(self):
+        return [90.0 if (i + 1) in self.giebel else self.neigung for i in range(len(self.punkte))]
+
+    def geometrie(self):
+        """{"flaechen", "plateau", "grate"} of the roof (z above the eaves), cached."""
+        from katiecad.model.dach import dach_flaechen, DACH_MAX_PUNKTE
+        sig = (tuple(tuple(p) for p in self.punkte), self.neigung, self.spitz, self.firsthoehe,
+               tuple(self.giebel))
+        c = getattr(self, "_dachgeo", None)
+        if c is not None and c[0] == sig:
+            return c[1]
+        try:
+            if len(self.punkte) > DACH_MAX_PUNKTE or not all(
+                    abs(c) < 1e9 and c == c for p in self.punkte for c in p):
+                raise ValueError("outline not usable")
+            g = dach_flaechen(self.punkte, self.neigungen(), None if self.spitz else self.firsthoehe)
+        except Exception:
+            g = {"flaechen": [], "plateau": None, "grate": []}
+        self._dachgeo = (sig, g)
+        return g
+
+    def firsthoehe_berechnet(self):
+        g = self.geometrie()
+        zs = [z for _e, p in g["flaechen"] for _x, _y, z in p]
+        return max(zs) if zs else 0.0
+
+    def prims(self):
+        n = len(self.punkte)
+        out = [(list(self.punkte), True)] if n >= 2 else []
+        g = self.geometrie()
+        for a, b in g["grate"]:
+            # ridges and hips (not the lines that run along the gable edge)
+            if self._auf_giebelkante(a, b):
+                continue
+            out.append(([(a[0], a[1]), (b[0], b[1])], False))
+        for pl in g["plateau"] or []:
+            out.append(([(x, y) for x, y, _z in pl], True))
+        for k in self.giebel:                                  # gable end: second line inside
+            i, j = k - 1, k % n
+            (ax, ay), (bx, by) = self.punkte[i], self.punkte[j]
+            ln = math.hypot(bx - ax, by - ay)
+            if ln < 1e-6:
+                continue
+            nx, ny = -(by - ay) / ln, (bx - ax) / ln
+            if _flaeche_poly(self.punkte) < 0:
+                nx, ny = -nx, -ny
+            d = min(80.0, ln * 0.1)
+            out.append(([(ax + nx * d, ay + ny * d), (bx + nx * d, by + ny * d)], False))
+        return out
+
+    def _auf_giebelkante(self, a, b):
+        n = len(self.punkte)
+        for k in self.giebel:
+            (px, py), (qx, qy) = self.punkte[k - 1], self.punkte[k % n]
+            ln = math.hypot(qx - px, qy - py)
+            if ln < 1e-6:
+                continue
+            if all(abs((qx - px) * (c[1] - py) - (qy - py) * (c[0] - px)) / ln < 1.0 for c in (a, b)):
+                return True
+        return False
+
+    def kanten_anzahl(self):
+        return len(self.punkte)
+
+
+def _flaeche_poly(p):
+    return sum(p[i][0] * p[(i + 1) % len(p)][1] - p[(i + 1) % len(p)][0] * p[i][1] for i in range(len(p))) / 2.0
+
+
+def _sk_dach(e, cx, cy, f):
+    _sk_poly(e, cx, cy, f)
+    e.traufe *= f
+    e.firsthoehe *= f
+
+
+_inst(Dach, skalieren=_sk_dach, spiegeln=lambda e, ax, ay, bx, by: _sp_poly(e, ax, ay, bx, by))
